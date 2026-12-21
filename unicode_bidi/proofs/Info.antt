@@ -1,0 +1,885 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- P1 to P3 for a whole text, and what the types of the Rust crate give.
+from RattleGenerated.Prelude use ThisTarget
+mod Info {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Traits.Clone use exact_clones
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes, encode, encode_all
+from Rattle.unicode_bidi.crate.proofs.Line {𝓁} use take_shorter
+from Rattle.unicode_bidi.crate.proofs.Ordering use
+    characters_even, characters_length, in_place, l1_even, l1_length, part_length, reordered_even
+from Rattle.unicode_bidi.crate.proofs.Texts {𝓁} use first_of
+from Rattle.unicode_bidi.crate.proofs.Whole use
+    all_levels_length, classes_are, encoded_parts, end_more, end_positive, end_sep, end_within, first_only, found_all_is, found_none, found_step,
+    infos_none, infos_step, isolates_length, levels_are, levels_length, paragraphs_none, paragraphs_step, part_is, ranges_are, resolved_length,
+    spread_length, types_drop, types_take
+from Rattle.unicode_bidi.specs use AtMost
+from Rattle.unicode_bidi.specs.Laws use RangesIn, all_levels, first_end, found_in, resolved
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use class-BidiClass as BidiClass, class-Direction as Direction, info-ParagraphInfo as ParagraphInfo
+from std.List use Perm
+use std.List.Perm
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, map-append, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- P1
+
+pub info-paragraph_end-returns-then-is_separator : needs.info-paragraph_end-returns-then-is_separator-goal
+info-paragraph_end-returns-then-is_separator known =
+    let types = known.args.types.now in
+    let i = known.loop-i.i in
+    let is = sym known.is_separator.ensures.value ∙ known.if-is_separator.is in
+    sym
+      (known.loop-i.invariant.1 ∙ ap (λ it. i + first_end it) (drop_at types i known.element-types.is)
+      ∙ ap (λ it. i + it) (end_sep known.element-types.value (drop (suc i) types) is))
+
+pub info-paragraph_end-loop-i-preserved : needs.info-paragraph_end-loop-i-preserved-goal
+info-paragraph_end-loop-i-preserved known =
+    let types = known.args.types.now in
+    let i = known.loop-i.i in
+    let is = sym known.is_separator.ensures.value ∙ known.if-is_separator.is in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    (
+      omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+      known.loop-i.invariant.1 ∙ ap (λ it. i + first_end it) (drop_at types i known.element-types.is)
+      ∙ ap (λ it. i + it) (end_more known.element-types.value (drop (suc i) types) is)
+      ∙ (let moved : i + suc (first_end (drop (suc i) types)) ≡ suc i + first_end (drop (suc i) types) = omega in moved)
+      ∙ ap (λ it. it + first_end (drop it types)) next
+    )
+
+pub info-paragraph_level-returns : needs.info-paragraph_level-returns-goal
+unfolding specs.paragraph_level
+info-paragraph_level-returns known =
+    elim known.match-given.branch [
+      inl way ↦
+        way.value-is ∙ way.number.ensures.value ∙ ap (λ it. specs.paragraph_level it known.args.types.now) (sym way.in-Some.is)
+    | inr way ↦
+        way.value-is ∙ way.level_by.ensures.value ∙ ap specs.level_by way.first_strong.ensures.value
+        ∙ ap (λ it. specs.paragraph_level it known.args.types.now) (sym way.in-None.is)
+    ]
+
+-- ---- All paragraphs
+
+pub info-resolve_paragraphs-byte_length-requires : needs.info-resolve_paragraphs-byte_length-requires-goal
+info-resolve_paragraphs-byte_length-requires known =
+    let chars = known.args.chars.now in
+    let types = known.loop-from.types in
+    let from = known.loop-from.from in
+    let given = known.loop-from.invariant in
+    let text = drop from chars in
+    let n = first_end (specs.types_of text) in
+    let to = known.paragraph_end-to.result in
+    let first = take n text in
+    let to_is : to ≡ from + n = known.paragraph_end-to.ensures.value ∙ ap (λ it. from + first_end it) given.2 in
+    let below : from < length chars = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let some_left : 0 < length text = omega only (below, length-drop from chars) in
+    let piece : specs.part from to chars ≡ first = ap (λ it. specs.part from it chars) to_is ∙ part_is from n chars in
+    let kinds : specs.part from to types ≡ specs.types_of first =
+      ap (λ it. specs.part from it types) to_is ∙ part_is from n types ∙ ap (take n) given.2 ∙ types_take n text in
+    let rest : drop n text ≡ drop to chars = drop-drop n from chars ∙ ap (λ it. drop it chars) (sym to_is) in
+    let bytes = encoded_parts n text in
+    let size : length (encode_all known.index-3.result.now) ≡ length (encode_all first) =
+      ap (λ it. length (encode_all it)) (known.index-3.ensures.value ∙ piece) in
+    omega only (size, bytes, given.7, known.requires.short)
+
+pub info-resolve_paragraphs-overflow_add-end : needs.info-resolve_paragraphs-overflow_add-end-goal
+info-resolve_paragraphs-overflow_add-end known =
+    let chars = known.args.chars.now in
+    let types = known.loop-from.types in
+    let from = known.loop-from.from in
+    let given = known.loop-from.invariant in
+    let text = drop from chars in
+    let n = first_end (specs.types_of text) in
+    let to = known.paragraph_end-to.result in
+    let first = take n text in
+    let to_is : to ≡ from + n = known.paragraph_end-to.ensures.value ∙ ap (λ it. from + first_end it) given.2 in
+    let below : from < length chars = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let some_left : 0 < length text = omega only (below, length-drop from chars) in
+    let piece : specs.part from to chars ≡ first = ap (λ it. specs.part from it chars) to_is ∙ part_is from n chars in
+    let kinds : specs.part from to types ≡ specs.types_of first =
+      ap (λ it. specs.part from it types) to_is ∙ part_is from n types ∙ ap (take n) given.2 ∙ types_take n text in
+    let rest : drop n text ≡ drop to chars = drop-drop n from chars ∙ ap (λ it. drop it chars) (sym to_is) in
+    let bytes = encoded_parts n text in
+    let size : length (encode_all known.index-3.result.now) ≡ length (encode_all first) =
+      ap (λ it. length (encode_all it)) (known.index-3.ensures.value ∙ piece) in
+    omega (size, known.byte_length.ensures.value, bytes, given.7, known.requires.short)
+
+pub info-resolve_paragraphs-loop-from-smaller : needs.info-resolve_paragraphs-loop-from-smaller-goal
+info-resolve_paragraphs-loop-from-smaller known =
+    let chars = known.args.chars.now in
+    let types = known.loop-from.types in
+    let from = known.loop-from.from in
+    let given = known.loop-from.invariant in
+    let text = drop from chars in
+    let n = first_end (specs.types_of text) in
+    let to = known.paragraph_end-to.result in
+    let first = take n text in
+    let to_is : to ≡ from + n = known.paragraph_end-to.ensures.value ∙ ap (λ it. from + first_end it) given.2 in
+    let below : from < length chars = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let some_left : 0 < length text = omega only (below, length-drop from chars) in
+    let piece : specs.part from to chars ≡ first = ap (λ it. specs.part from it chars) to_is ∙ part_is from n chars in
+    let kinds : specs.part from to types ≡ specs.types_of first =
+      ap (λ it. specs.part from it types) to_is ∙ part_is from n types ∙ ap (take n) given.2 ∙ types_take n text in
+    let rest : drop n text ≡ drop to chars = drop-drop n from chars ∙ ap (λ it. drop it chars) (sym to_is) in
+    let bytes = encoded_parts n text in
+    omega only (to_is, below, end_positive (specs.types_of text) (omega only (some_left, length-map text specs.class_of)))
+
+pub info-resolve_paragraphs-levels_of-requires-clause-types : needs.info-resolve_paragraphs-levels_of-requires-clause-types-goal
+info-resolve_paragraphs-levels_of-requires-clause-types known =
+    let chars = known.args.chars.now in
+    let types = known.loop-from.types in
+    let from = known.loop-from.from in
+    let given = known.loop-from.invariant in
+    let text = drop from chars in
+    let n = first_end (specs.types_of text) in
+    let to = known.paragraph_end-to.result in
+    let first = take n text in
+    let to_is : to ≡ from + n = known.paragraph_end-to.ensures.value ∙ ap (λ it. from + first_end it) given.2 in
+    let below : from < length chars = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let some_left : 0 < length text = omega only (below, length-drop from chars) in
+    let piece : specs.part from to chars ≡ first = ap (λ it. specs.part from it chars) to_is ∙ part_is from n chars in
+    let kinds : specs.part from to types ≡ specs.types_of first =
+      ap (λ it. specs.part from it types) to_is ∙ part_is from n types ∙ ap (take n) given.2 ∙ types_take n text in
+    let rest : drop n text ≡ drop to chars = drop-drop n from chars ∙ ap (λ it. drop it chars) (sym to_is) in
+    let bytes = encoded_parts n text in
+    let parts : specs.paragraphs text ≡ first ∷ specs.paragraphs (drop to chars) =
+      paragraphs_step text some_left ∙ ap (λ it. first ∷ specs.paragraphs it) rest in
+    let long : to ≤ length types = known.paragraph_end-to.ensures.within in
+    let order : from ≤ to = omega only to_is in
+    let new = known.borrow-index.new in
+    let done = specs.resolve_isolates (specs.types_of first) in
+    let new_is : new ≡ (take from types ++ done) ++ drop to types =
+      known.index-2.ensures.value.1
+      ∙ ap (λ it. (take from (take to types) ++ it) ++ drop to types)
+          (known.end-value ∙ known.resolve_isolates.ensures.value ∙ ap specs.resolve_isolates (known.index-2.ensures.value.0 ∙ kinds))
+      ∙ ap (λ it. (it ++ done) ++ drop to types) (take_shorter types from to order) in
+    let size : length done ≡ to - from =
+      isolates_length (specs.types_of first) ∙ ap length (sym kinds) ∙ part_length types from to long in
+    let front : length (take from types ++ done) ≡ to =
+      omega only (length-append (take from types) done, length-take_of_le from types (omega only (order, long)), size, order) in
+    known.index-then-with_levels-2.ensures.value ∙ ap (λ it. specs.part from to it) new_is
+    ∙ ap (λ it. drop from (take it ((take from types ++ done) ++ drop to types))) (sym front)
+    ∙ ap (drop from) (take_left (take from types ++ done) (drop to types))
+    ∙ ap (λ it. drop it (take from types ++ done)) {x = from} {y = length (take from types)}
+        (sym (length-take_of_le from types (omega only (order, long))))
+    ∙ drop_left (take from types) done
+    ∙ ap (λ it. specs.resolve_isolates (specs.types_of it)) (sym (known.index-then-with_levels.ensures.value ∙ piece))
+
+pub info-resolve_paragraphs-loop-from-preserved : needs.info-resolve_paragraphs-loop-from-preserved-goal
+info-resolve_paragraphs-loop-from-preserved known =
+    let chars = known.args.chars.now in
+    let types = known.loop-from.types in
+    let from = known.loop-from.from in
+    let given = known.loop-from.invariant in
+    let text = drop from chars in
+    let n = first_end (specs.types_of text) in
+    let to = known.paragraph_end-to.result in
+    let first = take n text in
+    let to_is : to ≡ from + n = known.paragraph_end-to.ensures.value ∙ ap (λ it. from + first_end it) given.2 in
+    let below : from < length chars = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let some_left : 0 < length text = omega only (below, length-drop from chars) in
+    let piece : specs.part from to chars ≡ first = ap (λ it. specs.part from it chars) to_is ∙ part_is from n chars in
+    let kinds : specs.part from to types ≡ specs.types_of first =
+      ap (λ it. specs.part from it types) to_is ∙ part_is from n types ∙ ap (take n) given.2 ∙ types_take n text in
+    let rest : drop n text ≡ drop to chars = drop-drop n from chars ∙ ap (λ it. drop it chars) (sym to_is) in
+    let bytes = encoded_parts n text in
+    let parts : specs.paragraphs text ≡ first ∷ specs.paragraphs (drop to chars) =
+      paragraphs_step text some_left ∙ ap (λ it. first ∷ specs.paragraphs it) rest in
+    let long : to ≤ length types = known.paragraph_end-to.ensures.within in
+    let order : from ≤ to = omega only to_is in
+    let new = known.borrow-index.new in
+    let done = specs.resolve_isolates (specs.types_of first) in
+    let new_is : new ≡ (take from types ++ done) ++ drop to types =
+      known.index-2.ensures.value.1
+      ∙ ap (λ it. (take from (take to types) ++ it) ++ drop to types)
+          (known.end-value ∙ known.resolve_isolates.ensures.value ∙ ap specs.resolve_isolates (known.index-2.ensures.value.0 ∙ kinds))
+      ∙ ap (λ it. (it ++ done) ++ drop to types) (take_shorter types from to order) in
+    let size : length done ≡ to - from =
+      isolates_length (specs.types_of first) ∙ ap length (sym kinds) ∙ part_length types from to long in
+    let front : length (take from types ++ done) ≡ to =
+      omega only (length-append (take from types) done, length-take_of_le from types (omega only (order, long)), size, order) in
+    let end = known.end.result in
+    let paragraph : ParagraphInfo ℕ = record { range = record { start = known.loop-from.start; end = end }; level = known.from_number.result } in
+    let after = specs.paragraphs (drop to chars) in
+    let end_is : end ≡ known.loop-from.start + length (encode_all first) =
+      known.end.is ∙ ap (λ it. known.loop-from.start + it)
+        (known.byte_length.ensures.value ∙ ap (λ it. length (encode_all it)) (known.index-3.ensures.value ∙ piece)) in
+    let level_is : known.from_number.result ≡ specs.paragraph_level known.args.given (specs.types_of first) =
+      known.from_number.ensures.value ∙ known.paragraph_level-level.ensures.value
+      ∙ ap (specs.paragraph_level known.args.given) (known.index.ensures.value ∙ kinds) in
+    let tail : drop to types ≡ specs.types_of (drop to chars) =
+      ap (λ it. drop it types) to_is ∙ sym (drop-drop n from types) ∙ ap (drop n) given.2 ∙ types_drop n text ∙ ap specs.types_of rest in
+    (
+      omega only (long, given.1),
+      omega only (
+        ap length new_is, length-append (take from types ++ done) (drop to types), front, length-drop to types, long, given.1),
+      ap (drop to) new_is ∙ ap (λ it. drop it ((take from types ++ done) ++ drop to types)) (sym front)
+      ∙ drop_left (take from types ++ done) (drop to types) ∙ tail,
+      ap (λ it. take to it ++ resolved after) new_is
+      ∙ ap (λ it. take it ((take from types ++ done) ++ drop to types) ++ resolved after) (sym front)
+      ∙ ap (λ it. it ++ resolved after) (take_left (take from types ++ done) (drop to types))
+      ∙ append_assoc (take from types) done (resolved after)
+      ∙ ap (λ it. take from types ++ resolved it) (sym parts) ∙ given.3,
+      ap (λ it. specs.infos it ++ specs.paragraph_infos known.args.given end after) known.push.ensures.value
+      ∙ ap (λ it. it ++ specs.paragraph_infos known.args.given end after)
+          (map-append (λ info. (info.range.start, info.range.end, info.level)) known.loop-from.paragraphs [ paragraph ])
+      ∙ append_assoc (specs.infos known.loop-from.paragraphs) (specs.infos [ paragraph ]) (specs.paragraph_infos known.args.given end after)
+      ∙ ap (λ (it : ℕ). specs.infos known.loop-from.paragraphs ++ (known.loop-from.start, end, it) ∷ specs.paragraph_infos known.args.given end after)
+          level_is
+      ∙ ap (λ it. specs.infos known.loop-from.paragraphs ++ it) (sym (infos_step known.args.given known.loop-from.start end first after end_is))
+      ∙ ap (λ it. specs.infos known.loop-from.paragraphs ++ specs.paragraph_infos known.args.given known.loop-from.start it) (sym parts)
+      ∙ given.4,
+      λ asked.
+        elim known.if-with_levels.branch [
+          inl way ↦
+            let para = specs.paragraph_level known.args.given (specs.types_of first) in
+            ap (λ it. it ++ all_levels known.args.given after)
+              (way.levels-is ∙ way.levels_of.ensures.done
+              ∙ ap (λ it. known.loop-from.levels ++ specs.levels_of known.paragraph_level-level.result it) (way.index-then-with_levels.ensures.value ∙ piece)
+              ∙ ap (λ it. known.loop-from.levels ++ specs.levels_of it first) (sym known.from_number.ensures.value ∙ level_is))
+            ∙ append_assoc known.loop-from.levels (specs.levels_of para first) (all_levels known.args.given after)
+            ∙ ap (λ it. known.loop-from.levels ++ all_levels known.args.given it) (sym parts) ∙ given.5 asked
+        | inr way ↦ absurd (grind only (way.if-with_levels.is, asked))
+        ],
+      λ before.
+        elim known.if-with_levels.branch [
+          inl way ↦ subst (AtMost 126) (sym way.levels-is) (way.levels_of.ensures.bounded (given.6 before))
+        | inr way ↦ subst (AtMost 126) (sym way.levels-is) (given.6 before)
+        ],
+      omega only (end_is, bytes, given.7, ap (λ it. length (encode_all it)) rest)
+    )
+
+pub info-resolve_paragraphs-returns-clause-types : needs.info-resolve_paragraphs-returns-clause-types-goal
+info-resolve_paragraphs-returns-clause-types known =
+    let types = known.loop-from.types in
+    let given = known.loop-from.invariant in
+    let all : length known.args.chars.now ≤ known.loop-from.from = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let nothing : specs.paragraphs (drop known.loop-from.from known.args.chars.now) ≡ [] =
+      ap specs.paragraphs (drop_of_length-le known.args.chars.now {i = known.loop-from.from} all) ∙ paragraphs_none in
+    known.end-types ∙ sym (take_of_length-le types {i = known.loop-from.from} (omega only (all, given.1))) ∙ sym (append-nil (take known.loop-from.from types))
+    ∙ ap (λ it. take known.loop-from.from types ++ resolved it) (sym nothing) ∙ given.3
+
+pub info-resolve_paragraphs-returns-clause-paragraphs : needs.info-resolve_paragraphs-returns-clause-paragraphs-goal
+info-resolve_paragraphs-returns-clause-paragraphs known =
+    let types = known.loop-from.types in
+    let given = known.loop-from.invariant in
+    let all : length known.args.chars.now ≤ known.loop-from.from = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let nothing : specs.paragraphs (drop known.loop-from.from known.args.chars.now) ≡ [] =
+      ap specs.paragraphs (drop_of_length-le known.args.chars.now {i = known.loop-from.from} all) ∙ paragraphs_none in
+    sym (append-nil (specs.infos known.loop-from.paragraphs))
+    ∙ ap (λ it. specs.infos known.loop-from.paragraphs ++ it) (sym (infos_none known.args.given known.loop-from.start))
+    ∙ ap (λ it. specs.infos known.loop-from.paragraphs ++ specs.paragraph_infos known.args.given known.loop-from.start it) (sym nothing)
+    ∙ given.4
+
+pub info-resolve_paragraphs-returns-clause-levels : needs.info-resolve_paragraphs-returns-clause-levels-goal
+info-resolve_paragraphs-returns-clause-levels known asked =
+    let types = known.loop-from.types in
+    let given = known.loop-from.invariant in
+    let all : length known.args.chars.now ≤ known.loop-from.from = omega only (known.loop-from-test.is, known.len.ensures.value) in
+    let nothing : specs.paragraphs (drop known.loop-from.from known.args.chars.now) ≡ [] =
+      ap specs.paragraphs (drop_of_length-le known.args.chars.now {i = known.loop-from.from} all) ∙ paragraphs_none in
+    known.end-levels ∙ sym (append-nil known.loop-from.levels)
+    ∙ ap (λ it. known.loop-from.levels ++ all_levels known.args.given it) (sym nothing) ∙ given.5 asked
+
+-- ---- The types of the Rust crate
+
+pub info-impl-InitialInfo-text-new-returns-clause-classes : needs.info-impl-InitialInfo-text-new-returns-clause-classes-goal
+info-impl-InitialInfo-text-new-returns-clause-classes known =
+    let chars = known.decode-chars.result in
+    let text = known.args.text.now in
+    let whole : chars ≡ characters_of text = known.decode-chars.ensures.done in
+    let types = known.types_of-types.result in
+    let types_are : types ≡ specs.types_of chars =
+      known.types_of-types.ensures.value ∙ ap specs.types_of known.deref.ensures.value in
+    let done : known.borrow-deref_mut.new ≡ resolved (specs.paragraphs chars) =
+      sym known.deref_mut.ensures.after ∙ known.resolve_paragraphs-paragraphs.ensures.types
+      ∙ ap (λ it. resolved (specs.paragraphs it)) known.deref-2.ensures.value in
+    let classes : known.spread_types.result ≡ specs.spread chars (resolved (specs.paragraphs chars)) =
+      known.spread_types.ensures.value ∙ ap (λ it. specs.spread it known.deref-4.result.now) known.deref-3.ensures.value
+      ∙ ap (specs.spread chars) (known.deref-4.ensures.value ∙ done) in
+    let bytes : length (encode_all chars) ≡ length text = ap length known.decode-chars.ensures.whole in
+    classes ∙ sym (classes_are chars) ∙ ap (λ it. specs.original_classes (specs.paragraphs it)) whole
+
+pub info-impl-InitialInfo-text-new-returns-clause-size : needs.info-impl-InitialInfo-text-new-returns-clause-size-goal
+info-impl-InitialInfo-text-new-returns-clause-size known =
+    let chars = known.decode-chars.result in
+    let text = known.args.text.now in
+    let whole : chars ≡ characters_of text = known.decode-chars.ensures.done in
+    let types = known.types_of-types.result in
+    let types_are : types ≡ specs.types_of chars =
+      known.types_of-types.ensures.value ∙ ap specs.types_of known.deref.ensures.value in
+    let done : known.borrow-deref_mut.new ≡ resolved (specs.paragraphs chars) =
+      sym known.deref_mut.ensures.after ∙ known.resolve_paragraphs-paragraphs.ensures.types
+      ∙ ap (λ it. resolved (specs.paragraphs it)) known.deref-2.ensures.value in
+    let classes : known.spread_types.result ≡ specs.spread chars (resolved (specs.paragraphs chars)) =
+      known.spread_types.ensures.value ∙ ap (λ it. specs.spread it known.deref-4.result.now) known.deref-3.ensures.value
+      ∙ ap (specs.spread chars) (known.deref-4.ensures.value ∙ done) in
+    let bytes : length (encode_all chars) ≡ length text = ap length known.decode-chars.ensures.whole in
+    ap length classes ∙ spread_length chars (resolved (specs.paragraphs chars)) (resolved_length chars) ∙ bytes
+
+pub info-impl-BidiInfo-text-new-spread_levels-requires-clause-unnamed-1 : needs.info-impl-BidiInfo-text-new-spread_levels-requires-clause-unnamed-1-goal
+info-impl-BidiInfo-text-new-spread_levels-requires-clause-unnamed-1 known =
+    let chars = known.decode-chars.result in
+    let levels : known.borrow-resolve_paragraphs.new ≡ all_levels known.args.default_para_level (specs.paragraphs chars) =
+      known.resolve_paragraphs-paragraphs.ensures.levels refl
+      ∙ ap (λ it. it ++ all_levels known.args.default_para_level (specs.paragraphs known.deref-2.result.now)) known.with_capacity-levels.ensures.value
+      ∙ ap (λ it. all_levels known.args.default_para_level (specs.paragraphs it)) known.deref-2.ensures.value in
+    ap length (known.deref-6.ensures.value ∙ levels) ∙ all_levels_length known.args.default_para_level chars
+    ∙ sym (ap length known.deref-5.ensures.value)
+
+pub info-impl-BidiInfo-text-new-returns-clause-classes : needs.info-impl-BidiInfo-text-new-returns-clause-classes-goal
+info-impl-BidiInfo-text-new-returns-clause-classes known =
+    let chars = known.decode-chars.result in
+    let text = known.args.text.now in
+    let whole : chars ≡ characters_of text = known.decode-chars.ensures.done in
+    let types = known.types_of-types.result in
+    let types_are : types ≡ specs.types_of chars =
+      known.types_of-types.ensures.value ∙ ap specs.types_of known.deref.ensures.value in
+    let done : known.borrow-deref_mut.new ≡ resolved (specs.paragraphs chars) =
+      sym known.deref_mut.ensures.after ∙ known.resolve_paragraphs-paragraphs.ensures.types
+      ∙ ap (λ it. resolved (specs.paragraphs it)) known.deref-2.ensures.value in
+    let classes : known.spread_types.result ≡ specs.spread chars (resolved (specs.paragraphs chars)) =
+      known.spread_types.ensures.value ∙ ap (λ it. specs.spread it known.deref-4.result.now) known.deref-3.ensures.value
+      ∙ ap (specs.spread chars) (known.deref-4.ensures.value ∙ done) in
+    let bytes : length (encode_all chars) ≡ length text = ap length known.decode-chars.ensures.whole in
+    classes ∙ sym (classes_are chars) ∙ ap (λ it. specs.original_classes (specs.paragraphs it)) whole
+
+pub info-impl-BidiInfo-text-new-returns-clause-levels : needs.info-impl-BidiInfo-text-new-returns-clause-levels-goal
+info-impl-BidiInfo-text-new-returns-clause-levels known =
+    let chars = known.decode-chars.result in
+    let levels : known.borrow-resolve_paragraphs.new ≡ all_levels known.args.default_para_level (specs.paragraphs chars) =
+      known.resolve_paragraphs-paragraphs.ensures.levels refl
+      ∙ ap (λ it. it ++ all_levels known.args.default_para_level (specs.paragraphs known.deref-2.result.now)) known.with_capacity-levels.ensures.value
+      ∙ ap (λ it. all_levels known.args.default_para_level (specs.paragraphs it)) known.deref-2.ensures.value in
+    let spread_out : known.spread_levels.result ≡ specs.spread chars (all_levels known.args.default_para_level (specs.paragraphs chars)) =
+      known.spread_levels.ensures.value ∙ ap (λ it. specs.spread it known.deref-6.result.now) known.deref-5.ensures.value
+      ∙ ap (specs.spread chars) (known.deref-6.ensures.value ∙ levels) in
+    spread_out ∙ sym (levels_are known.args.default_para_level chars)
+    ∙ ap (λ it. specs.levels known.args.default_para_level (specs.paragraphs it)) known.decode-chars.ensures.done
+
+pub info-impl-BidiInfo-text-new-returns-clause-sizes : needs.info-impl-BidiInfo-text-new-returns-clause-sizes-goal
+info-impl-BidiInfo-text-new-returns-clause-sizes known =
+    let chars = known.decode-chars.result in
+    let text = known.args.text.now in
+    let whole : chars ≡ characters_of text = known.decode-chars.ensures.done in
+    let types = known.types_of-types.result in
+    let types_are : types ≡ specs.types_of chars =
+      known.types_of-types.ensures.value ∙ ap specs.types_of known.deref.ensures.value in
+    let done : known.borrow-deref_mut.new ≡ resolved (specs.paragraphs chars) =
+      sym known.deref_mut.ensures.after ∙ known.resolve_paragraphs-paragraphs.ensures.types
+      ∙ ap (λ it. resolved (specs.paragraphs it)) known.deref-2.ensures.value in
+    let classes : known.spread_types.result ≡ specs.spread chars (resolved (specs.paragraphs chars)) =
+      known.spread_types.ensures.value ∙ ap (λ it. specs.spread it known.deref-4.result.now) known.deref-3.ensures.value
+      ∙ ap (specs.spread chars) (known.deref-4.ensures.value ∙ done) in
+    let bytes : length (encode_all chars) ≡ length text = ap length known.decode-chars.ensures.whole in
+    let levels : known.borrow-resolve_paragraphs.new ≡ all_levels known.args.default_para_level (specs.paragraphs chars) =
+      known.resolve_paragraphs-paragraphs.ensures.levels refl
+      ∙ ap (λ it. it ++ all_levels known.args.default_para_level (specs.paragraphs known.deref-2.result.now)) known.with_capacity-levels.ensures.value
+      ∙ ap (λ it. all_levels known.args.default_para_level (specs.paragraphs it)) known.deref-2.ensures.value in
+    let spread_out : known.spread_levels.result ≡ specs.spread chars (all_levels known.args.default_para_level (specs.paragraphs chars)) =
+      known.spread_levels.ensures.value ∙ ap (λ it. specs.spread it known.deref-6.result.now) known.deref-5.ensures.value
+      ∙ ap (specs.spread chars) (known.deref-6.ensures.value ∙ levels) in
+    (
+      ap length classes ∙ spread_length chars (resolved (specs.paragraphs chars)) (resolved_length chars) ∙ bytes,
+      ap length spread_out
+      ∙ spread_length chars (all_levels known.args.default_para_level (specs.paragraphs chars)) (all_levels_length known.args.default_para_level chars)
+      ∙ bytes
+    )
+
+pub info-impl-InitialInfo-text-new-returns-clause-ranges : needs.info-impl-InitialInfo-text-new-returns-clause-ranges-goal
+info-impl-InitialInfo-text-new-returns-clause-ranges known =
+    let are = known.resolve_paragraphs-paragraphs.ensures.paragraphs
+      ∙ ap (λ it. specs.paragraph_infos known.args.default_para_level 0 (specs.paragraphs it)) known.deref-2.ensures.value in
+    subst (λ it. RangesIn it known.resolve_paragraphs-paragraphs.result) known.decode-chars.ensures.whole
+      (ranges_are known.args.default_para_level known.decode-chars.result known.resolve_paragraphs-paragraphs.result are)
+
+pub info-impl-BidiInfo-text-new-returns-clause-ranges : needs.info-impl-BidiInfo-text-new-returns-clause-ranges-goal
+info-impl-BidiInfo-text-new-returns-clause-ranges known =
+    let are = known.resolve_paragraphs-paragraphs.ensures.paragraphs
+      ∙ ap (λ it. specs.paragraph_infos known.args.default_para_level 0 (specs.paragraphs it)) known.deref-2.ensures.value in
+    subst (λ it. RangesIn it known.resolve_paragraphs-paragraphs.result) known.decode-chars.ensures.whole
+      (ranges_are known.args.default_para_level known.decode-chars.result known.resolve_paragraphs-paragraphs.result are)
+
+pub info-impl-ParagraphBidiInfo-text-new-spread_levels-requires-clause-unnamed-1 :
+    needs.info-impl-ParagraphBidiInfo-text-new-spread_levels-requires-clause-unnamed-1-goal
+info-impl-ParagraphBidiInfo-text-new-spread_levels-requires-clause-unnamed-1 known =
+    ap length known.deref-9.ensures.value ∙ ap length (known.levels_of.ensures.done ∙ ap (λ it. it ++ specs.levels_of known.paragraph_level-level.result known.deref-4.result.now) known.with_capacity-levels.ensures.value)
+    ∙ levels_length known.paragraph_level-level.result known.deref-4.result.now ∙ ap length (known.deref-4.ensures.value ∙ sym known.deref-8.ensures.value)
+
+pub info-impl-ParagraphBidiInfo-text-new-returns-clause-sizes : needs.info-impl-ParagraphBidiInfo-text-new-returns-clause-sizes-goal
+info-impl-ParagraphBidiInfo-text-new-returns-clause-sizes known =
+    let chars = known.decode-chars.result in
+    let bytes : length (encode_all chars) ≡ length known.args.text.now = ap length known.decode-chars.ensures.whole in
+    let types : length known.deref-7.result.now ≡ length known.deref-6.result.now =
+      ap length (known.deref-7.ensures.value ∙ sym known.deref_mut.ensures.after ∙ known.resolve_isolates.ensures.value)
+      ∙ isolates_length known.deref_mut.result.old
+      ∙ ap length (known.deref_mut.ensures.before ∙ known.types_of-types.ensures.value)
+      ∙ length-map known.deref.result.now specs.class_of ∙ ap length (known.deref.ensures.value ∙ sym known.deref-6.ensures.value) in
+    (
+      ap length known.spread_types.ensures.value ∙ spread_length known.deref-6.result.now known.deref-7.result.now types
+      ∙ ap (λ it. length (encode_all it)) known.deref-6.ensures.value ∙ bytes,
+      ap length known.spread_levels.ensures.value
+      ∙ spread_length known.deref-8.result.now known.deref-9.result.now
+          (ap length known.deref-9.ensures.value ∙ ap length (known.levels_of.ensures.done ∙ ap (λ it. it ++ specs.levels_of known.paragraph_level-level.result known.deref-4.result.now) known.with_capacity-levels.ensures.value)
+          ∙ levels_length known.paragraph_level-level.result known.deref-4.result.now ∙ ap length (known.deref-4.ensures.value ∙ sym known.deref-8.ensures.value))
+      ∙ ap (λ it. length (encode_all it)) known.deref-8.ensures.value ∙ bytes
+    )
+
+pub info-line_levels-returns : needs.info-line_levels-returns-goal
+unfolding specs.line_levels
+info-line_levels-returns known =
+    let levels = known.args.levels.now in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    let para = known.args.para in
+    let copied : known.borrow-extend_from_slice.new ≡ levels =
+      let new = known.extend_from_slice.ensures.value in
+      new.2 ∙ ap (λ it. it ++ new.0) known.with_capacity-out.ensures.value ∙ exact_clones _ levels new.0 new.1 (λ _ _ same. same) in
+    let whole : known.deref_mut.result.old ≡ levels = known.deref_mut.ensures.before ∙ copied in
+    let line = specs.l1 para para (specs.part start end known.args.classes.now) (specs.part start end levels) in
+    sym known.deref_mut.ensures.after ∙ known.index-2.ensures.value.1
+    ∙ ap (λ it. (take start (take end it) ++ known.index-2.result.new) ++ drop end it) whole
+    ∙ ap (λ it. (take start (take end levels) ++ it) ++ drop end levels)
+        (known.end-value ∙ known.reset_levels.ensures.value
+        ∙ ap (λ it. specs.l1 para para it known.index-2.result.old) known.index.ensures.value
+        ∙ ap (specs.l1 para para (specs.part start end known.args.classes.now)) (known.index-2.ensures.value.0 ∙ ap (specs.part start end) whole))
+    ∙ ap (λ it. (it ++ line) ++ drop end levels) (take_shorter levels start end known.requires.line.0)
+    ∙ append_assoc (take start levels) line (drop end levels)
+
+line_length : (para start end : ℕ) (types : List BidiClass) (levels : List ℕ) → length types ≡ length levels → start ≤ end → end ≤ length levels
+    → length (specs.line_levels para start end types levels) ≡ length levels
+unfolding specs.line_levels
+line_length para start end types levels same order fits =
+    let line = specs.l1 para para (specs.part start end types) (specs.part start end levels) in
+    omega only (
+      length-append (take start levels) (line ++ drop end levels), length-append line (drop end levels),
+      length-take_of_le start levels (omega only (order, fits)), length-drop end levels, order, fits,
+      l1_length para para (specs.part start end types) (specs.part start end levels)
+        (part_length types start end (omega only (fits, same)) ∙ sym (part_length levels start end fits)),
+      part_length levels start end fits)
+
+pub info-impl-BidiInfo-text-reordered_levels_per_char-per_char-requires : needs.info-impl-BidiInfo-text-reordered_levels_per_char-per_char-requires-goal
+info-impl-BidiInfo-text-reordered_levels_per_char-per_char-requires known =
+    let types = known.args.self.now.original_classes in
+    let levels = known.args.self.now.levels in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    omega only (
+      known.requires.text,
+      ap length (known.deref.ensures.value ∙ known.reordered_levels.ensures.value)
+      ∙ line_length (known.args.para.now.level) start end types levels known.requires.same known.requires.line.0 known.requires.line.1)
+
+pub info-impl-BidiInfo-text-visual_runs-visual_runs-runs-requires : needs.info-impl-BidiInfo-text-visual_runs-visual_runs-runs-requires-goal
+info-impl-BidiInfo-text-visual_runs-visual_runs-runs-requires known =
+    let types = known.args.self.now.original_classes in
+    let levels = known.args.self.now.levels in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    (
+      known.requires.line.0,
+      omega only (
+        known.requires.line.1,
+        ap length (known.deref.ensures.value ∙ known.reordered_levels-levels.ensures.value)
+        ∙ line_length (known.args.para.now.level) start end types levels known.requires.same known.requires.line.0 known.requires.line.1)
+    )
+
+pub info-impl-ParagraphBidiInfo-text-reordered_levels_per_char-per_char-requires : needs.info-impl-ParagraphBidiInfo-text-reordered_levels_per_char-per_char-requires-goal
+info-impl-ParagraphBidiInfo-text-reordered_levels_per_char-per_char-requires known =
+    let types = known.args.self.now.original_classes in
+    let levels = known.args.self.now.levels in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    omega only (
+      known.requires.text,
+      ap length (known.deref.ensures.value ∙ known.reordered_levels.ensures.value)
+      ∙ line_length (known.args.self.now.paragraph_level) start end types levels known.requires.same known.requires.line.0 known.requires.line.1)
+
+pub info-impl-ParagraphBidiInfo-text-visual_runs-visual_runs-runs-requires : needs.info-impl-ParagraphBidiInfo-text-visual_runs-visual_runs-runs-requires-goal
+info-impl-ParagraphBidiInfo-text-visual_runs-visual_runs-runs-requires known =
+    let types = known.args.self.now.original_classes in
+    let levels = known.args.self.now.levels in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    (
+      known.requires.line.0,
+      omega only (
+        known.requires.line.1,
+        ap length (known.deref.ensures.value ∙ known.reordered_levels-levels.ensures.value)
+        ∙ line_length (known.args.self.now.paragraph_level) start end types levels known.requires.same known.requires.line.0 known.requires.line.1)
+    )
+
+-- ---- The text of a line
+
+even_para : (level : ℕ) → eqb (level % 2) 0 ≡ true → specs.is_odd level ≡ false
+unfolding specs.is_odd
+even_para level is = grind
+
+pub info-line_text-returns-then-not-has_rtl : needs.info-line_text-returns-then-not-has_rtl-goal
+unfolding specs.reordered_line
+info-line_text-returns-then-not-has_rtl known =
+    let text = known.args.text.now in
+    let types = known.args.classes.now in
+    let levels = known.args.levels.now in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    let para = known.args.para in
+    let fits : end ≤ length levels = omega only (known.requires.line.2.0, known.requires.sizes) in
+    let line = specs.l1 para para (specs.part start end types) (specs.part start end levels) in
+    let size : length line ≡ end - start =
+      l1_length para para (specs.part start end types) (specs.part start end levels)
+        (part_length types start end (omega only (fits, known.requires.sizes)) ∙ sym (part_length levels start end fits))
+      ∙ part_length levels start end fits in
+    let part_is : known.index-part.result.now ≡ specs.part start end text = known.index-part.ensures.value in
+    let chars = characters_of (specs.part start end text) in
+    let back : encode_all chars ≡ specs.part start end text =
+      sym (has_its_characters (specs.part start end text) (subst IsUtf8 part_is known.as_bytes.ensures.is_utf8)).1 in
+    let shown = specs.at_characters chars line in
+    let same : length shown ≡ length chars =
+      characters_length chars line (omega only (ap length back, size, part_length text start end known.requires.line.2.0)) in
+    let low : specs.is_odd para ≡ false = even_para para (sym known.is_ltr.ensures.value ∙ known.if-is_ltr.is) in
+    let none_before : specs.any_odd (specs.part start end levels) ≡ false =
+      ap specs.any_odd (sym known.index.ensures.value) ∙ sym known.has_rtl.ensures.value ∙ known.if-not-has_rtl.is in
+    let even : specs.any_odd shown ≡ false = characters_even chars line (l1_even para para (specs.part start end types) (specs.part start end levels) low low none_before) in
+    part_is ∙ sym back ∙ ap encode_all (sym (reordered_even chars shown same even))
+
+pub info-line_text-returns-then-not-has_rtl-clause-permutes : needs.info-line_text-returns-then-not-has_rtl-clause-permutes-goal
+info-line_text-returns-then-not-has_rtl-clause-permutes known =
+    let part_is = known.index-part.ensures.value in
+    (
+      characters_of (specs.part known.args.line.start known.args.line.end known.args.text.now),
+      part_is
+      ∙ (has_its_characters (specs.part known.args.line.start known.args.line.end known.args.text.now)
+          (subst IsUtf8 part_is known.as_bytes.ensures.is_utf8)).1,
+      Perm.refl (characters_of (specs.part known.args.line.start known.args.line.end known.args.text.now))
+    )
+
+pub info-line_text-reorder_line-requires-clause-same : needs.info-line_text-reorder_line-requires-clause-same-goal
+info-line_text-reorder_line-requires-clause-same known =
+    let text = known.args.text.now in
+    let types = known.args.classes.now in
+    let levels = known.args.levels.now in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    let para = known.args.para in
+    let fits : end ≤ length levels = omega only (known.requires.line.2.0, known.requires.sizes) in
+    let line = specs.l1 para para (specs.part start end types) (specs.part start end levels) in
+    let size : length line ≡ end - start =
+      l1_length para para (specs.part start end types) (specs.part start end levels)
+        (part_length types start end (omega only (fits, known.requires.sizes)) ∙ sym (part_length levels start end fits))
+      ∙ part_length levels start end fits in
+    ap length (known.deref.ensures.value ∙ known.line_levels.ensures.value)
+    ∙ line_length para start end types levels (omega only known.requires.sizes) known.requires.line.0 fits ∙ known.requires.sizes.1
+
+pub info-line_text-returns : needs.info-line_text-returns-goal
+unfolding specs.reordered_line specs.line_levels
+info-line_text-returns known =
+    let text = known.args.text.now in
+    let types = known.args.classes.now in
+    let levels = known.args.levels.now in
+    let start = known.args.line.start in
+    let end = known.args.line.end in
+    let para = known.args.para in
+    let fits : end ≤ length levels = omega only (known.requires.line.2.0, known.requires.sizes) in
+    let line = specs.l1 para para (specs.part start end types) (specs.part start end levels) in
+    let size : length line ≡ end - start =
+      l1_length para para (specs.part start end types) (specs.part start end levels)
+        (part_length types start end (omega only (fits, known.requires.sizes)) ∙ sym (part_length levels start end fits))
+      ∙ part_length levels start end fits in
+    let chars = characters_of (specs.part start end text) in
+    known.reorder_line.ensures.value
+    ∙ ap (λ it. encode_all (specs.reordered (specs.paired chars (specs.at_characters chars it))))
+        (ap (specs.part start end) (known.deref.ensures.value ∙ known.line_levels.ensures.value)
+        ∙ in_place start end levels line known.requires.line.0 fits size)
+
+-- ---- What the types and levels say of the direction
+
+pub info-is_pure_ltr-returns-then-matches : needs.info-is_pure_ltr-returns-then-matches-goal
+unfolding specs.is_directional
+info-is_pure_ltr-returns-then-matches known =
+    let taken : known.loop-t.t-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    let is : specs.is_directional known.in-Some.field-0.now ≡ true =
+      elim known.matches!match-t.branch [
+        inl way ↦ grind_qf only way.matches!in-R.is
+      | inr way ↦ absurd (grind only (way.value-is, known.if-matches.is))
+      ] in
+    sym (known.loop-t.invariant ∙ ap specs.is_pure_ltr taken ∙ ap (λ it. not it && specs.is_pure_ltr known.borrow-next.new) is)
+
+pub info-is_pure_ltr-loop-t-preserved : needs.info-is_pure_ltr-loop-t-preserved-goal
+unfolding specs.is_directional
+info-is_pure_ltr-loop-t-preserved known =
+    let taken : known.loop-t.t-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    let is : specs.is_directional known.in-Some.field-0.now ≡ false =
+      elim known.matches!match-t.branch [
+        inl way ↦ absurd (grind only (way.value-is, known.if-matches.is))
+      | inr way ↦ grind_qf only way.matches!in_default.is
+      ] in
+    known.loop-t.invariant ∙ ap specs.is_pure_ltr taken ∙ ap (λ it. not it && specs.is_pure_ltr known.borrow-next.new) is
+
+pub info-direction_by-returns-then-rtl : needs.info-direction_by-returns-then-rtl-goal
+unfolding specs.direction_by
+info-direction_by-returns-then-rtl known =
+    let levels = known.args.levels.now in
+    let level = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let given = known.loop-level.invariant in
+    let taken : known.loop-level.level-iterator ≡ level ∷ rest = grind only (known.next.ensures.value, known.in-Some.is) in
+    let odd : specs.any_odd levels ≡ true =
+      given.0 ∙ ap (λ it. known.loop-level.rtl || specs.any_odd it) taken
+      ∙ elim known.if-is_rtl.branch [
+          inl way ↦ odd_here known.loop-level.rtl (specs.is_odd level) (specs.any_odd rest) (sym known.is_rtl.ensures.value ∙ way.if-is_rtl.is)
+        | inr way ↦ ap (λ it. it || (specs.is_odd level || specs.any_odd rest)) (sym way.rtl-is ∙ known.if-rtl.is)
+        ] in
+    let even : specs.any_even levels ≡ true =
+      given.1 ∙ ap (λ it. known.loop-level.ltr || specs.any_even it) taken
+      ∙ elim known.if-is_rtl.branch [
+          inl way ↦ ap (λ it. it || (not (specs.is_odd level) || specs.any_even rest)) (sym way.ltr-is ∙ known.if-ltr.is)
+        | inr way ↦
+            odd_here known.loop-level.ltr (not (specs.is_odd level)) (specs.any_even rest)
+              (ap not (sym known.is_rtl.ensures.value ∙ way.if-is_rtl.is))
+        ] in
+    sym (ap (λ it. cond it (cond (specs.any_odd levels) types.Mixed types.Ltr) types.Rtl) even ∙ ap (λ it. cond it types.Mixed types.Ltr) odd)
+  where
+    odd_here : (a b c : Bool) → b ≡ true → (a || (b || c)) ≡ true
+    odd_here a b c is = grind_qf only is
+
+pub info-direction_by-returns : needs.info-direction_by-returns-goal
+unfolding specs.direction_by
+info-direction_by-returns known =
+    let levels = known.args.levels.now in
+    let given = known.loop-level.invariant in
+    let nothing : known.loop-level.level-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let odd : specs.any_odd levels ≡ known.loop-level.rtl =
+      given.0 ∙ ap (λ it. known.loop-level.rtl || specs.any_odd it) nothing ∙ or_false known.loop-level.rtl in
+    let even : specs.any_even levels ≡ known.loop-level.ltr =
+      given.1 ∙ ap (λ it. known.loop-level.ltr || specs.any_even it) nothing ∙ or_false known.loop-level.ltr in
+    let goal_is : specs.direction_by levels ≡ cond known.loop-level.ltr (cond known.loop-level.rtl types.Mixed types.Ltr) types.Rtl =
+      ap (λ it. cond it (cond (specs.any_odd levels) types.Mixed types.Ltr) types.Rtl) even
+      ∙ ap (λ it. cond known.loop-level.ltr (cond it types.Mixed types.Ltr) types.Rtl) odd in
+    elim known.if-ltr-2.branch [
+      inl way ↦
+        let not_both : known.loop-level.rtl ≡ false =
+          sym (ap (λ it. it && known.loop-level.rtl) way.if-ltr-2.is) ∙ given.2 in
+        way.value-is
+        ∙ sym
+            (goal_is ∙ ap (λ it. cond it (cond known.loop-level.rtl types.Mixed types.Ltr) types.Rtl) way.if-ltr-2.is
+            ∙ ap (λ it. cond it types.Mixed types.Ltr) not_both)
+    | inr way ↦
+        way.value-is ∙ sym (goal_is ∙ ap (λ it. cond it (cond known.loop-level.rtl types.Mixed types.Ltr) types.Rtl) way.if-ltr-2.is)
+    ]
+  where
+    or_false : (a : Bool) → (a || false) ≡ a
+    or_false true = refl
+    or_false false = refl
+
+-- ---- P2 for a text
+
+pub info-get_base_direction-returns : needs.info-get_base_direction-returns-goal
+info-get_base_direction-returns known =
+    known.base_direction.ensures.value ∙ ap specs.base_direction (first_only 0 (characters_of known.args.text.now))
+
+pub info-get_base_direction_full-returns : needs.info-get_base_direction_full-returns-goal
+info-get_base_direction_full-returns known =
+    known.base_direction.ensures.value ∙ ap specs.base_direction (found_all_is (characters_of known.args.text.now))
+
+-- What P2 finds at a character of each kind.
+at_sep : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_separator t ≡ true
+    → found_in full depth (t ∷ rest) ≡ cond full (found_in full 0 rest) none
+at_sep full depth t rest is =
+    found_step full depth t rest
+    ∙ ap (λ it. cond it (cond full (found_in full 0 rest) none) (
+        cond (specs.is_initiator t) (found_in full (suc depth) rest) (
+          cond (specs.is_pdi t) (found_in full (depth - 1) rest) (
+            cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest))))) is
+
+past_sep : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_separator t ≡ false
+    → found_in full depth (t ∷ rest)
+      ≡ cond (specs.is_initiator t) (found_in full (suc depth) rest) (
+        cond (specs.is_pdi t) (found_in full (depth - 1) rest) (
+          cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest)))
+past_sep full depth t rest is =
+    found_step full depth t rest
+    ∙ ap (λ it. cond it (cond full (found_in full 0 rest) none) (
+        cond (specs.is_initiator t) (found_in full (suc depth) rest) (
+          cond (specs.is_pdi t) (found_in full (depth - 1) rest) (
+            cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest))))) is
+
+at_initiator : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_separator t ≡ false → specs.is_initiator t ≡ true
+    → found_in full depth (t ∷ rest) ≡ found_in full (suc depth) rest
+at_initiator full depth t rest first is =
+    past_sep full depth t rest first
+    ∙ ap (λ it. cond it (found_in full (suc depth) rest) (
+          cond (specs.is_pdi t) (found_in full (depth - 1) rest) (
+            cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest)))) is
+
+past_initiator : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_separator t ≡ false → specs.is_initiator t ≡ false
+    → found_in full depth (t ∷ rest)
+      ≡ cond (specs.is_pdi t) (found_in full (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest))
+past_initiator full depth t rest first is =
+    past_sep full depth t rest first
+    ∙ ap (λ it. cond it (found_in full (suc depth) rest) (
+          cond (specs.is_pdi t) (found_in full (depth - 1) rest) (
+            cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest)))) is
+
+at_pdi : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass)
+    → specs.is_separator t ≡ false → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true
+    → found_in full depth (t ∷ rest) ≡ found_in full (depth - 1) rest
+at_pdi full depth t rest first second is =
+    past_initiator full depth t rest first second
+    ∙ ap (λ it. cond it (found_in full (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest))) is
+
+past_pdi : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass)
+    → specs.is_separator t ≡ false → specs.is_initiator t ≡ false → specs.is_pdi t ≡ false
+    → found_in full depth (t ∷ rest) ≡ cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest)
+past_pdi full depth t rest first second is =
+    past_initiator full depth t rest first second
+    ∙ ap (λ it. cond it (found_in full (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest))) is
+
+pub info-base_direction-returns-then-not-full : needs.info-base_direction-returns-then-not-full-goal
+unfolding specs.base_direction
+info-base_direction-returns-then-not-full known =
+    let old = known.loop-c.c-iterator in
+    let c = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let depth = known.loop-c.depth in
+    let full = known.args.full in
+    let given = known.loop-c.invariant in
+    let took : Takes IsFirst old (some c) rest = subst (λ it. Takes IsFirst old it rest) known.in-Some.is known.next.ensures.value.lower in
+    let found = first_of old c rest given.0 took in
+    let t = known.bidi_class-t.result in
+    let later = specs.types_of (characters_of rest) in
+    let now : found_in full 0 (specs.types_of (characters_of known.args.text.now)) ≡ found_in full depth (t ∷ later) =
+      given.2 ∙ ap (λ it. found_in full depth (specs.types_of it)) found.1
+      ∙ ap (λ it. found_in full depth (it ∷ later)) (sym known.bidi_class-t.ensures.value) in
+    let none_found : found_in full depth (t ∷ later) ≡ none =
+      at_sep full depth t later (sym known.is_separator.ensures.value ∙ known.if-is_separator.is)
+      ∙ ap (λ it. cond it (found_in full 0 later) none) known.if-not-full.is in
+    sym (ap specs.base_direction (now ∙ none_found))
+
+pub info-base_direction-returns-then-is_strong : needs.info-base_direction-returns-then-is_strong-goal
+unfolding specs.base_direction specs.is_l
+info-base_direction-returns-then-is_strong known =
+    let old = known.loop-c.c-iterator in
+    let c = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let depth = known.loop-c.depth in
+    let full = known.args.full in
+    let given = known.loop-c.invariant in
+    let took : Takes IsFirst old (some c) rest = subst (λ it. Takes IsFirst old it rest) known.in-Some.is known.next.ensures.value.lower in
+    let found = first_of old c rest given.0 took in
+    let t = known.bidi_class-t.result in
+    let later = specs.types_of (characters_of rest) in
+    let now : found_in full 0 (specs.types_of (characters_of known.args.text.now)) ≡ found_in full depth (t ∷ later) =
+      given.2 ∙ ap (λ it. found_in full depth (specs.types_of it)) found.1
+      ∙ ap (λ it. found_in full depth (it ∷ later)) (sym known.bidi_class-t.ensures.value) in
+    let strong = sym known.is_strong.ensures.value ∙ known.if-is_strong.is in
+    let found_t : found_in full depth (t ∷ later) ≡ some t =
+      past_pdi full depth t later (sym known.is_separator.ensures.value ∙ known.if-is_separator.is)
+        (sym known.is_initiator.ensures.value ∙ known.if-is_initiator.is) (sym known.is_pdi.ensures.value ∙ known.if-is_pdi.is)
+      ∙ ap (λ it. cond (it && eqb depth 0) (some t) (found_in full depth later)) strong
+      ∙ ap (λ it. cond (eqb it 0) (some t) (found_in full depth later)) known.if-depth-eq0.is in
+    let by_l : known.if-is_l.value ≡ cond (specs.is_l t) types.Ltr types.Rtl =
+      elim known.if-is_l.branch [
+        inl way ↦ way.value-is ∙ ap (λ it. cond it types.Ltr types.Rtl) (sym (sym known.is_l.ensures.value ∙ way.if-is_l.is))
+      | inr way ↦ way.value-is ∙ ap (λ it. cond it types.Ltr types.Rtl) (sym (sym known.is_l.ensures.value ∙ way.if-is_l.is))
+      ] in
+    by_l ∙ said t ∙ sym (ap specs.base_direction (now ∙ found_t))
+  where
+    said : (t : BidiClass) → cond (specs.is_l t) types.Ltr types.Rtl ≡ specs.base_direction (some t)
+    said t = grind_qf
+
+pub info-base_direction-loop-c-preserved : needs.info-base_direction-loop-c-preserved-goal
+info-base_direction-loop-c-preserved known =
+    let old = known.loop-c.c-iterator in
+    let c = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let depth = known.loop-c.depth in
+    let full = known.args.full in
+    let given = known.loop-c.invariant in
+    let took : Takes IsFirst old (some c) rest = subst (λ it. Takes IsFirst old it rest) known.in-Some.is known.next.ensures.value.lower in
+    let found = first_of old c rest given.0 took in
+    let t = known.bidi_class-t.result in
+    let later = specs.types_of (characters_of rest) in
+    let now : found_in full 0 (specs.types_of (characters_of known.args.text.now)) ≡ found_in full depth (t ∷ later) =
+      given.2 ∙ ap (λ it. found_in full depth (specs.types_of it)) found.1
+      ∙ ap (λ it. found_in full depth (it ∷ later)) (sym known.bidi_class-t.ensures.value) in
+    let size : length old ≡ length (encode c) + length rest = ap length took.1 ∙ length-append (encode c) rest in
+    let one = (encode_length c).0 in
+    let new = known.if-is_separator.depth in
+    let step : (new ≤ suc depth) × (found_in full depth (t ∷ later) ≡ found_in full new later) =
+      elim known.if-is_separator.branch [
+        inl way ↦
+          (
+            omega only way.depth-is,
+            at_sep full depth t later (sym known.is_separator.ensures.value ∙ way.if-is_separator.is)
+            ∙ ap (λ it. cond it (found_in full 0 later) none) way.if-not-full.is ∙ ap (λ it. found_in full it later) (sym way.depth-is)
+          )
+      | inr way ↦
+          let first = sym known.is_separator.ensures.value ∙ way.if-is_separator.is in
+          elim way.if-is_initiator.branch [
+            inl other ↦
+              let new_is : suc depth ≡ new = omega only (way.depth-is, other.depth-is, other.depth.is) in
+              (
+                omega only new_is,
+                at_initiator full depth t later first (sym way.is_initiator.ensures.value ∙ other.if-is_initiator.is)
+                ∙ ap (λ it. found_in full it later) new_is
+              )
+          | inr other ↦
+              let second = sym way.is_initiator.ensures.value ∙ other.if-is_initiator.is in
+              elim other.if-is_pdi.branch [
+                inl ends ↦
+                  let new_is : depth - 1 ≡ new =
+                    elim ends.if-depth-gt0.branch [
+                      inl more ↦ omega only (way.depth-is, other.depth-is, ends.depth-is, more.depth-is, more.depth.is)
+                    | inr more ↦ omega only (way.depth-is, other.depth-is, ends.depth-is, more.depth-is, more.if-depth-gt0.is)
+                    ] in
+                  (
+                    omega only new_is,
+                    at_pdi full depth t later first second (sym other.is_pdi.ensures.value ∙ ends.if-is_pdi.is)
+                    ∙ ap (λ it. found_in full it later) new_is
+                  )
+              | inr goes ↦
+                  let new_is : depth ≡ new = omega only (way.depth-is, other.depth-is, goes.depth-is) in
+                  let weak : (specs.is_strong t && eqb depth 0) ≡ false =
+                    elim goes.not-then-depth-eq0.branch [
+                      inl deep ↦ grind only deep.if-depth-eq0.is
+                    | inr not_strong ↦ ap (λ it. it && eqb depth 0) (sym not_strong.is_strong.ensures.value ∙ not_strong.if-is_strong.is)
+                    ] in
+                  (
+                    omega only new_is,
+                    past_pdi full depth t later first second (sym other.is_pdi.ensures.value ∙ goes.if-is_pdi.is)
+                    ∙ ap (λ it. cond it (some t) (found_in full depth later)) weak ∙ ap (λ it. found_in full it later) new_is
+                  )
+              ]
+          ]
+      ] in
+    (found.0, omega only (given.1, size, one, step.0), now ∙ step.1)
+
+pub info-base_direction-returns : needs.info-base_direction-returns-goal
+unfolding specs.base_direction
+info-base_direction-returns known =
+    let nothing : known.loop-c.c-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    sym
+      (ap specs.base_direction
+        (known.loop-c.invariant.2 ∙ ap (λ it. found_in known.args.full known.loop-c.depth (specs.types_of (characters_of it))) nothing
+        ∙ found_none known.args.full known.loop-c.depth))

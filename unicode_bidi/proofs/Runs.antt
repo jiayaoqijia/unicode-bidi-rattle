@@ -1,0 +1,365 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- BD7 and BD13: where the level runs start, and which run comes after which in a sequence.
+from RattleGenerated.Prelude use ThisTarget
+mod Runs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.unicode_bidi.crate.proofs.Lists use popped, empty, reverse_push
+from Rattle.unicode_bidi.crate.proofs.Sequences use
+    AllFull, all_in, around, end_in, first_there, first_with, full, last_there, new_run, next_is, next_length, no_next,
+    run_full, run_there, same_run, same_units, start_at, start_next, starts_length, unit_in
+from Rattle.unicode_bidi.specs use Kept
+from Rattle.unicode_bidi.specs.Runs use all_marked, chain, coded, marked, next_from, pending, starts_from, tail
+from Rattle.unicode_bidi.specs.Tables use split
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- run_starts
+
+pub runs-run_starts-loop-i-preserved : needs.runs-run_starts-loop-i-preserved-goal
+runs-run_starts-loop-i-preserved known =
+    let units = known.args.units.now in
+    let i = known.loop-i.i in
+    let u = known.element-units-2.value in
+    let v = known.element-units.value in
+    let starts = known.loop-i.starts in
+    let above = known.loop-i.invariant.0 in
+    let below : i < length units = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let next : suc (i - 1) ≡ i = omega only above in
+    let here : drop (i - 1) units ≡ u ∷ v ∷ drop (suc i) units =
+      drop_at units (i - 1) known.element-units-2.is
+      ∙ ap (λ it. u ∷ drop it units) next ∙ ap (λ it. u ∷ it) (drop_at units i known.element-units.is) in
+    let left : drop i units ≡ v ∷ drop (suc i) units = drop_at units i known.element-units.is in
+    let after : tail (starts_from (suc (i - 1)) (specs.level_runs (v ∷ drop (suc i) units)))
+        ≡ tail (starts_from (known.i.result - 1) (specs.level_runs (drop (known.i.result - 1) units))) =
+      ap (λ it. tail (starts_from (suc (i - 1)) (specs.level_runs it))) (sym left)
+      ∙ ap (λ it. tail (starts_from it (specs.level_runs (drop i units)))) next
+      ∙ ap (λ it. tail (starts_from it (specs.level_runs (drop it units)))) (let same_place : i ≡ known.i.result - 1 = omega only known.i.is in same_place) in
+    (
+      omega only known.i.is, grind only (below, known.i.is),
+      known.loop-i.invariant.2 ∙ ap (λ it. starts ++ tail (starts_from (i - 1) (specs.level_runs it))) here
+      ∙ elim known.if-level-level.branch [
+          inl way ↦
+            let other : u.level ≡ v.level → ⊥ =
+              λ same_level.
+                way.if-level-level.is (sym (ap (λ it. it.level) known.fields_of-units.is) ∙ sym same_level ∙ ap (λ it. it.level) known.fields_of-units-2.is) in
+            ap (λ it. starts ++ it) (new_run u v (drop (suc i) units) (i - 1) other)
+            ∙ ap (λ it. starts ++ it ∷ tail (starts_from (suc (i - 1)) (specs.level_runs (v ∷ drop (suc i) units)))) next
+            ∙ sym (append_assoc starts [ i ] (tail (starts_from (suc (i - 1)) (specs.level_runs (v ∷ drop (suc i) units)))))
+            ∙ ap (λ it. it ++ tail (starts_from (suc (i - 1)) (specs.level_runs (v ∷ drop (suc i) units))))
+                (sym (way.starts-is ∙ way.push-then-level-level.ensures.value))
+        | inr way ↦
+            let same_level : u.level ≡ v.level =
+              ap (λ it. it.level) known.fields_of-units-2.is ∙ sym way.if-level-level.is ∙ sym (ap (λ it. it.level) known.fields_of-units.is) in
+            ap (λ it. starts ++ it) (same_run u v (drop (suc i) units) (i - 1) same_level)
+            ∙ ap (λ it. it ++ tail (starts_from (suc (i - 1)) (specs.level_runs (v ∷ drop (suc i) units)))) (sym way.starts-is)
+        ]
+      ∙ ap (λ it. known.if-level-level.starts ++ it) after
+    )
+
+pub runs-run_starts-returns : needs.runs-run_starts-returns-goal
+unfolding specs.level_runs
+runs-run_starts-returns known =
+    let units = known.args.units.now in
+    let i = known.loop-i.i in
+    let starts = known.loop-i.starts in
+    sym
+      (known.loop-i.invariant.2
+      ∙ elim known.if-len-gt0.branch [
+          inl way ↦
+            let some_unit : 0 < length units = omega only (way.if-len-gt0.is, known.len-2.ensures.value) in
+            let at_end : i ≡ length units =
+              grind only (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.1, known.loop-i.invariant.0, some_unit) in
+            let last = has_some units (i - 1) (omega only (at_end, some_unit)) in
+            let left : drop (i - 1) units ≡ [ last.0 ] =
+              drop_at units (i - 1) last.1 ∙ ap (λ it. last.0 ∷ it) (drop_of_length-le units {i = suc (i - 1)} (omega only (at_end, some_unit))) in
+            ap (λ it. starts ++ tail (starts_from (i - 1) (specs.level_runs it))) left
+            ∙ ap (λ it. starts ++ [ it ]) {x = i - 1 + length [ last.0 ]} {y = way.len-then-len-gt0.result}
+                (omega only (at_end, some_unit, way.len-then-len-gt0.ensures.value))
+            ∙ sym (way.starts-is ∙ way.push-then-len-gt0.ensures.value)
+        | inr way ↦
+            let nothing = empty units (omega only (way.if-len-gt0.is, known.len-2.ensures.value)) in
+            ap (λ it. starts ++ tail (starts_from (i - 1) (specs.level_runs (drop (i - 1) it)))) nothing
+            ∙ ap (λ it. starts ++ tail (starts_from (i - 1) (specs.level_runs it))) (drop_of_length-le {A = Kept} [] {i = i - 1} omega)
+            ∙ append-nil starts ∙ sym way.starts-is
+        ])
+
+-- ---- next_runs
+
+full_after : (runs : List (List Kept)) (k : ℕ) → AllFull runs → AllFull (drop k runs)
+full_after _ zero full = full
+full_after [] (suc _) _ = tt
+full_after (_ ∷ runs) (suc k) full = full_after runs k full.1
+
+last_repeated : (n x : ℕ) (rest : List ℕ) → replicate (suc n) x ++ rest ≡ replicate n x ++ x ∷ rest
+unfolding replicate
+last_repeated zero _ _ = refl
+last_repeated (suc n) x rest = ap (λ it. x ∷ it) (last_repeated n x rest)
+
+write_last : (n x y : ℕ) (rest : List ℕ) → set (replicate (suc n) x ++ rest) n y ≡ replicate n x ++ y ∷ rest
+unfolding replicate
+write_last zero _ _ _ = refl
+write_last (suc n) x y rest = ap (λ it. x ∷ it) (write_last n x y rest)
+
+-- What stands at place `j` of a run.
+abbrev code_there : ℕ → ℕ → ℕ
+code_there _ (suc _) = 0xFFFFFFFFFFFFFFFF
+code_there k zero = k
+
+marked_there : (k : ℕ) (run : List Kept) (j : ℕ) {u : Kept} → get_elem? run j ≡ Some u
+    → drop j (marked k run) ≡ (specs.class_of u.char, code_there k j) ∷ drop (suc j) (marked k run)
+marked_there _ [] _ found = absurd (grind only found)
+marked_there k (v ∷ run) zero {u = u} found =
+    let same_unit : v ≡ u = grind only found in ap (λ it. (specs.class_of it.char, k) ∷ marked 0xFFFFFFFFFFFFFFFF run) same_unit
+marked_there k (v ∷ run) (suc zero) found = marked_there 0xFFFFFFFFFFFFFFFF run zero found
+marked_there k (v ∷ run) (suc (suc j)) found = marked_there 0xFFFFFFFFFFFFFFFF run (suc j) found
+
+marked_length : (k : ℕ) (run : List Kept) → length (marked k run) ≡ length run
+marked_length _ [] = refl
+marked_length _ (_ ∷ run) = omega only (marked_length 0xFFFFFFFFFFFFFFFF run)
+
+pending_step : (t : types.class-BidiClass) (code : ℕ) (rest : List (types.class-BidiClass × ℕ))
+    → pending ((t, code) ∷ rest)
+      ≡ cond (specs.is_initiator t) (tail (pending rest)) (cond (specs.is_pdi t) (code ∷ pending rest) (pending rest))
+unfolding pending
+pending_step _ _ _ = refl
+
+mod _ (units : List Kept) (starts : List ℕ) (count k start end : ℕ)
+    (starts_are : starts ≡ starts_from 0 (specs.level_runs units)) (below : k < count)
+    (count_is : count ≡ length (specs.level_runs units)) (start_is : get_elem? starts k ≡ Some start)
+    (end_is : get_elem? starts (k + 1) ≡ Some end) where
+  abbrev runs : List (List Kept)
+  runs = specs.level_runs units
+
+  pub starts_there : start ≡ specs.start_of runs k
+  starts_there =
+      let found = sym start_is ∙ ap (λ it. get_elem? it k) starts_are ∙ start_at 0 runs k (omega only (below, count_is)) in
+      grind only found
+
+  pub ends_there : end ≡ start + length (specs.run_at runs k)
+  ends_there =
+      let found =
+        sym end_is ∙ ap (λ it. get_elem? it (k + 1)) starts_are ∙ ap (get_elem? (starts_from 0 runs)) {x = k + 1} {y = suc k} omega
+        ∙ start_at 0 runs (suc k) (omega only (below, count_is)) in
+      let whole : end ≡ specs.start_of runs (suc k) = grind only found in
+      whole ∙ start_next runs k (omega only (below, count_is)) ∙ ap (λ it. it + length (specs.run_at runs k)) (sym starts_there)
+
+  pub ends_in : end ≤ length units
+  ends_in =
+      omega only (
+        ends_there, starts_there, start_next runs k (omega only (below, count_is)),
+        end_in runs (suc k) (omega only (below, count_is)), ap length (same_units units))
+
+  pub is_full : 0 < length (specs.run_at runs k)
+  is_full = run_full runs k (full units) (omega only (below, count_is))
+
+pub runs-next_runs-loop-k-init : needs.runs-next_runs-loop-k-init-goal
+unfolding pending
+runs-next_runs-loop-k-init known =
+    let runs = specs.level_runs known.args.units.now in
+    let count = known.count.result in
+    let count_is : count ≡ length runs =
+      omega only (known.count.is, known.len.ensures.value, ap length known.requires, starts_length 0 runs) in
+    let copies = equal_copies (replicate count 0xFFFFFFFFFFFFFFFF) known.vec!from_elem-next.result known.vec!from_elem-next.ensures.elements in
+    (
+      omega, count_is,
+      copies ∙ sym (append-nil (replicate count 0xFFFFFFFFFFFFFFFF))
+      ∙ ap (λ it. replicate count 0xFFFFFFFFFFFFFFFF ++ next_from runs count it) {x = 0} {y = count - count} omega,
+      ap reverse known.new-pending.ensures.value
+      ∙ sym (ap (λ it. pending (all_marked count it)) (drop_of_length-le runs (omega only count_is)))
+    )
+
+pub runs-next_runs-loop-i-init : needs.runs-next_runs-loop-i-init-goal
+runs-next_runs-loop-i-init known =
+    let units = known.args.units.now in
+    let runs = specs.level_runs units in
+    let count = known.count.result in
+    let k = known.k.result in
+    let start = known.element-starts.value in
+    let end = known.element-starts-2.value in
+    let is_next : known.loop-k.k ≡ suc k = omega only (known.k.is, known.loop-k-test.is) in
+    let below : k < count = omega only (is_next, known.loop-k.invariant.0) in
+    let count_is = known.loop-k.invariant.1 in
+    let starts_is = starts_there units known.args.starts.now count k start end known.requires below count_is known.element-starts.is known.element-starts-2.is in
+    let ends_is = ends_there units known.args.starts.now count k start end known.requires below count_is known.element-starts.is known.element-starts-2.is in
+    let run = specs.run_at runs k in
+    (
+      omega only ends_is, omega, below, count_is, starts_is, ends_is,
+      λ _. known.loop-k.invariant.2 ∙ ap (λ it. replicate it 0xFFFFFFFFFFFFFFFF ++ next_from runs it (count - it)) is_next,
+      λ less. absurd (omega only less),
+      known.loop-k.invariant.3 ∙ ap (λ it. pending (all_marked it (drop it runs))) is_next
+      ∙ sym (ap (λ it. pending (it ++ all_marked (suc k) (drop (suc k) runs)))
+          (drop_of_length-le (marked k run) (omega only (ends_is, marked_length k run))))
+    )
+
+pub runs-next_runs-in_bounds-units : needs.runs-next_runs-in_bounds-units-goal
+runs-next_runs-in_bounds-units known =
+    let given = known.loop-i.invariant in
+    omega only (
+      known.i.is, known.loop-i-test.is, given.1,
+      ends_in known.args.units.now known.args.starts.now known.count.result known.k.result known.element-starts.value
+        known.element-starts-2.value known.requires given.2 given.3 known.element-starts.is known.element-starts-2.is)
+
+popped_head : (old new : List ℕ) (value : ℕ) → new ≡ take (length old - 1) old
+    → ((get_elem? old (length old - 1) ≡ Some value) ⊎ ((length old ≡ 0) × (value ≡ 0xFFFFFFFFFFFFFFFF)))
+    → (reverse new ≡ tail (reverse old)) × (value ≡ get_or (reverse old) 0 0xFFFFFFFFFFFFFFFF)
+popped_head old new value new_is (inl last) =
+    let stack = popped old last in
+    (ap reverse new_is ∙ sym (ap tail stack), sym (ap (λ it. get_or it 0 0xFFFFFFFFFFFFFFFF) stack))
+popped_head old new value new_is (inr over) =
+    let nothing = empty old over.0 in
+    (
+      ap reverse (new_is ∙ ap (λ it. take (length it - 1) it) nothing) ∙ sym (ap (λ it. tail (reverse it)) nothing),
+      over.1 ∙ sym (ap (λ it. get_or (reverse it) 0 0xFFFFFFFFFFFFFFFF) nothing)
+    )
+
+pub runs-next_runs-loop-i-preserved : needs.runs-next_runs-loop-i-preserved-goal
+runs-next_runs-loop-i-preserved known =
+    let units = known.args.units.now in
+    let runs = specs.level_runs units in
+    let count = known.count.result in
+    let k = known.k.result in
+    let run = specs.run_at runs k in
+    let later = all_marked (suc k) (drop (suc k) runs) in
+    let start = known.element-starts.value in
+    let end = known.element-starts-2.value in
+    let i = known.i.result in
+    let given = known.loop-i.invariant in
+    let now = known.if-is_initiator in
+    let below_count : k < length runs = omega only (given.2, given.3) in
+    let i_is : known.loop-i.i ≡ suc i = omega only (known.i.is, known.loop-i-test.is) in
+    let j = i - start in
+    let start_less : start ≤ i = omega only (known.loop-i-test.is, i_is) in
+    let j_below : j < length run = omega only (start_less, i_is, given.1, given.5) in
+    let u = known.element-units.value in
+    let place : start + j ≡ i = omega only start_less in
+    let there : get_elem? run j ≡ Some u =
+      sym (unit_in runs k j below_count j_below)
+      ∙ ap (λ it. get_elem? it (specs.start_of runs k + j)) (same_units units)
+      ∙ ap (λ it. get_elem? units (it + j)) (sym given.4) ∙ ap (get_elem? units) place ∙ known.element-units.is in
+    let t = known.bidi_class-t.result in
+    let t_is : t ≡ specs.class_of u.char =
+      known.bidi_class-t.ensures.value ∙ ap (λ it. specs.class_of it.char) (sym known.fields_of-units.is) in
+    let rest = drop (suc j) (marked k run) ++ later in
+    let old_stack : reverse known.loop-i.pending ≡ pending rest =
+      given.8 ∙ ap (λ it. pending (drop it (marked k run) ++ later)) (let one : known.loop-i.i - start ≡ suc j = omega only (i_is, start_less) in one) in
+    let step : pending (drop j (marked k run) ++ later)
+        ≡ cond (specs.is_initiator t) (tail (pending rest)) (cond (specs.is_pdi t) (code_there k j ∷ pending rest) (pending rest)) =
+      ap (λ it. pending (it ++ later)) (marked_there k run j there) ∙ pending_step (specs.class_of u.char) (code_there k j) rest
+      ∙ ap (λ it. cond (specs.is_initiator it) (tail (pending rest)) (cond (specs.is_pdi it) (code_there k j ∷ pending rest) (pending rest))) (sym t_is) in
+    let not_yet : (known.loop-i.i ≡ end → ⊥) → known.loop-i.next ≡ replicate k 0xFFFFFFFFFFFFFFFF ++ next_from runs k (count - k) =
+      λ before. given.7 (let less : known.loop-i.i < end = grind only (before, given.1) in less) in
+    let last_is : known.loop-i.i ≡ end → specs.last_of run ≡ u =
+      λ at_end.
+        let last = last_there run (omega only j_below) in
+        let same_place : j ≡ length run - 1 = omega only (at_end, i_is, start_less, given.5) in
+        let both = sym last ∙ ap (get_elem? run) (sym same_place) ∙ there in
+        grind only both in
+    let written : (value : ℕ) → known.loop-i.i ≡ end → value ≡ coded (specs.next_run runs k)
+        → replicate k 0xFFFFFFFFFFFFFFFF ++ value ∷ next_from runs (suc k) (count - suc k)
+          ≡ replicate k 0xFFFFFFFFFFFFFFFF ++ next_from runs k (count - k) =
+      λ value _ value_is.
+        ap (λ it. replicate k 0xFFFFFFFFFFFFFFFF ++ it ∷ next_from runs (suc k) (count - suc k)) value_is
+        ∙ ap (λ it. replicate k 0xFFFFFFFFFFFFFFFF ++ next_from runs k it) {x = suc (count - suc k)} {y = count - k} (omega only given.2) in
+    let both : (now.next ≡ replicate k 0xFFFFFFFFFFFFFFFF ++ next_from runs k (count - k))
+        × (reverse now.pending ≡ pending (drop j (marked k run) ++ later)) =
+      elim now.branch [
+        inl way ↦
+          let is = sym known.is_initiator.ensures.value ∙ way.if-is_initiator.is in
+          let last : (get_elem? known.loop-i.pending (length known.loop-i.pending - 1) ≡ Some way.match-pop.run)
+              ⊎ ((length known.loop-i.pending ≡ 0) × (way.match-pop.run ≡ 0xFFFFFFFFFFFFFFFF)) =
+            elim way.match-pop.branch [
+              inl some_left ↦ inl (sym way.pop.ensures.last ∙ some_left.in-Some.is ∙ ap Some (sym some_left.run-is))
+            | inr none_left ↦ inr (way.pop.ensures.some none_left.in-None.is, none_left.run-is)
+            ] in
+          let popped_is = popped_head known.loop-i.pending now.pending way.match-pop.run (way.pending-is ∙ way.pop.ensures.rest) last in
+          (
+            way.next-is
+            ∙ elim way.if-i-end.branch [
+                inl last_unit ↦
+                  let at_end : known.loop-i.i ≡ end = omega only (i_is, last_unit.if-i-end.is) in
+                  let run_ended : drop (suc j) (marked k run) ≡ [] =
+                    drop_of_length-le (marked k run) {i = suc j} (omega only (marked_length k run, at_end, i_is, start_less, given.5)) in
+                  let value_is : way.match-pop.run ≡ coded (specs.next_run runs k) =
+                    popped_is.1 ∙ ap (λ it. get_or it 0 0xFFFFFFFFFFFFFFFF) (old_stack ∙ ap (λ it. pending (it ++ later)) run_ended)
+                    ∙ sym (next_is runs k (full_after runs (suc k) (full units))
+                        (ap (λ it. specs.is_initiator (specs.class_of it.char)) (last_is at_end) ∙ ap specs.is_initiator (sym t_is) ∙ is)) in
+                  let now_is : last_unit.borrow-deref_mut.new ≡ set known.loop-i.next k way.match-pop.run =
+                    grind only (last_unit.deref_mut.ensures, last_unit.end-value) in
+                  last_unit.next-is ∙ now_is ∙ ap (λ it. set it k way.match-pop.run) (given.6 at_end)
+                  ∙ write_last k 0xFFFFFFFFFFFFFFFF way.match-pop.run (next_from runs (suc k) (count - suc k))
+                  ∙ written way.match-pop.run at_end value_is
+              | inr inner ↦ inner.next-is ∙ not_yet (λ at_end. inner.if-i-end.is (omega only (at_end, i_is)))
+              ],
+            popped_is.0 ∙ ap tail old_stack
+            ∙ sym (step ∙ ap (λ it. cond it (tail (pending rest)) (cond (specs.is_pdi t) (code_there k j ∷ pending rest) (pending rest))) is)
+          )
+      | inr way ↦
+          let isn't = sym known.is_initiator.ensures.value ∙ way.if-is_initiator.is in
+          let step_on = step ∙ ap (λ it. cond it (tail (pending rest)) (cond (specs.is_pdi t) (code_there k j ∷ pending rest) (pending rest))) isn't in
+          (
+            way.next-is
+            ∙ elim (let cases : (known.loop-i.i ≡ end) ⊎ (known.loop-i.i < end) = grind only given.1 in cases) [
+                inl at_end ↦
+                  let ends = no_next runs k (ap (λ it. specs.is_initiator (specs.class_of it.char)) (last_is at_end) ∙ ap specs.is_initiator (sym t_is) ∙ isn't) in
+                  given.6 at_end ∙ last_repeated k 0xFFFFFFFFFFFFFFFF (next_from runs (suc k) (count - suc k))
+                  ∙ written 0xFFFFFFFFFFFFFFFF at_end (sym (ap coded ends))
+              | inr before ↦ given.7 before
+              ],
+            ap reverse way.pending-is
+            ∙ elim way.if-is_pdi.branch [
+                inl pdi ↦
+                  let code : pdi.if-i-start.value ≡ code_there k j =
+                    elim pdi.if-i-start.branch [
+                      inl first ↦ first.value-is ∙ sym (ap (code_there k) {x = j} {y = 0} (omega only first.if-i-start.is))
+                    | inr inner ↦
+                        inner.value-is
+                        ∙ sym (ap (code_there k) {x = j} {y = suc (j - 1)} (grind only (inner.if-i-start.is, start_less)))
+                    ] in
+                  ap reverse (pdi.pending-is ∙ pdi.push.ensures.value) ∙ reverse_push known.loop-i.pending pdi.if-i-start.value
+                  ∙ ap (λ it. it ∷ reverse known.loop-i.pending) code ∙ ap (λ it. code_there k j ∷ it) old_stack
+                  ∙ sym (step_on ∙ ap (λ it. cond it (code_there k j ∷ pending rest) (pending rest)) (sym way.is_pdi.ensures.value ∙ pdi.if-is_pdi.is))
+              | inr other ↦
+                  ap reverse other.pending-is ∙ old_stack
+                  ∙ sym (step_on ∙ ap (λ it. cond it (code_there k j ∷ pending rest) (pending rest)) (sym way.is_pdi.ensures.value ∙ other.if-is_pdi.is))
+              ]
+          )
+      ] in
+    (
+      start_less, omega only (i_is, given.1), given.2, given.3, given.4, given.5,
+      λ at_end. absurd (omega only (at_end, i_is, given.1)), λ _. both.0, both.1
+    )
+
+pub runs-next_runs-loop-k-preserved : needs.runs-next_runs-loop-k-preserved-goal
+runs-next_runs-loop-k-preserved known =
+    let units = known.args.units.now in
+    let runs = specs.level_runs units in
+    let k = known.k.result in
+    let run = specs.run_at runs k in
+    let given = known.loop-i.invariant in
+    let below : k < length runs = omega only (given.2, given.3) in
+    let some_unit : 0 < length run = run_full runs k (full units) below in
+    let at_start : known.loop-i.i - known.element-starts.value ≡ 0 = omega only known.loop-i-test.is in
+    (
+      omega only given.2, given.3, given.7 (omega only (known.loop-i-test.is, given.5, some_unit)),
+      given.8 ∙ ap (λ it. pending (drop it (marked k run) ++ all_marked (suc k) (drop (suc k) runs))) at_start
+      ∙ sym (ap (λ it. pending (all_marked k it)) (drop_at runs k (run_there runs k below)))
+    )

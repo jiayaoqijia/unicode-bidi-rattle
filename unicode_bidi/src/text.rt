@@ -1,0 +1,67 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! From a text to its characters, and from a value for each character to one for each byte.
+
+use crate::class::{BidiClass, bidi_class};
+use crate::level::Level;
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+
+pub(crate) fn decode(text: &str) -> Vec<char>
+    ensures done { result ≡ characters_of text.now }
+    ensures whole { encode_all result ≡ text.now }
+{
+    let mut chars = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        chars.push(c);
+    }
+    chars
+}
+
+pub(crate) fn types_of(chars: &[char]) -> Vec<BidiClass>
+    ensures { result ≡ specs.types_of chars.now }
+{
+    let mut types = Vec::with_capacity(chars.len());
+    for &c in chars {
+        types.push(bidi_class(c));
+    }
+    types
+}
+
+pub(crate) fn spread_types(chars: &[char], types: &[BidiClass]) -> Vec<BidiClass>
+    requires { length types.now ≡ length chars.now }
+    ensures { result ≡ specs.spread chars.now types.now }
+{
+    let mut out = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let mut left = chars[i].len_utf8();
+        while left > 0 {
+            out.push(types[i]);
+            left -= 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+pub(crate) fn spread_levels(chars: &[char], levels: &[u8]) -> Vec<Level>
+    requires { length levels.now ≡ length chars.now }
+    requires low { specs.AtMost 126 levels.now }
+    ensures { result ≡ specs.spread chars.now levels.now }
+{
+    let mut out = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let level = Level::from_number(levels[i]);
+        let mut left = chars[i].len_utf8();
+        while left > 0 {
+            out.push(level);
+            left -= 1;
+        }
+        i += 1;
+    }
+    out
+}

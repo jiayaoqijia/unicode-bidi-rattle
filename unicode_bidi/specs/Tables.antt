@@ -1,0 +1,345 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A walk over all rows of a packed table, together with the list of the data. If it finds nothing wrong, the table says
+-- what the list says.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
+from Rattle.unicode_bidi.specs use bracket_in, class_in
+from Rattle.unicode_bidi.types use
+    AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, NSM, ON, PDF, PDI, R, RLE, RLI, RLO, S, WS,
+    class-BidiClass as BidiClass
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The place of a class in `CLASSES`.
+unfoldable pub code_of : BidiClass → ℕ
+code_of AL = 0
+code_of AN = 1
+code_of B = 2
+code_of BN = 3
+code_of CS = 4
+code_of EN = 5
+code_of ES = 6
+code_of ET = 7
+code_of FSI = 8
+code_of L = 9
+code_of LRE = 10
+code_of LRI = 11
+code_of LRO = 12
+code_of NSM = 13
+code_of ON = 14
+code_of PDF = 15
+code_of PDI = 16
+code_of R = 17
+code_of RLE = 18
+code_of RLI = 19
+code_of RLO = 20
+code_of S = 21
+code_of WS = 22
+
+-- ---- A row packs eight codes into each number.
+
+abbrev pub bytes_of : (count : ℕ) → ℕ → List ℕ
+bytes_of zero _ = []
+bytes_of (suc count) word = word % 256 ∷ bytes_of count (word / 256)
+
+abbrev pub unpacked : List ℕ → List ℕ
+unpacked [] = []
+unpacked (word ∷ row) = bytes_of 8 word ++ unpacked row
+
+abbrev pub all_unpacked : List (List ℕ) → List (List ℕ)
+all_unpacked [] = []
+all_unpacked (row ∷ rows) = unpacked row ∷ all_unpacked rows
+
+byte_at : (word j : ℕ) → j < 8 → get_elem? (bytes_of 8 word) j ≡ some (word / 2 ^ (j * 8) % 256)
+byte_at word zero _ = ap some omega
+byte_at word (suc zero) _ = ap some omega
+byte_at word (suc (suc zero)) _ = ap some omega
+byte_at word (suc (suc (suc zero))) _ = ap some omega
+byte_at word (suc (suc (suc (suc zero)))) _ = ap some omega
+byte_at word (suc (suc (suc (suc (suc zero))))) _ = ap some omega
+byte_at word (suc (suc (suc (suc (suc (suc zero)))))) _ = ap some omega
+byte_at word (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = ap some omega
+byte_at _ (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) below = absurd (omega only below)
+
+pub in_row : (row : List ℕ) (i j : ℕ) {word : ℕ} → get_elem? row i ≡ some word → j < 8
+    → get_elem? (unpacked row) (i * 8 + j) ≡ some (word / 2 ^ (j * 8) % 256)
+in_row [] _ _ found _ = absurd (grind only found)
+in_row (first ∷ row) zero j {word = word} found below =
+    let same : first ≡ word = grind only found in
+    ap (get_elem? (unpacked (first ∷ row))) {x = 0 * 8 + j} {y = j} omega
+    ∙ at_front (bytes_of 8 first) (unpacked row) j below ∙ byte_at first j below
+    ∙ ap (λ it. some (it / 2 ^ (j * 8) % 256)) same
+in_row (first ∷ row) (suc i) j found below =
+    at_back (bytes_of 8 first) (unpacked row) (suc i * 8 + j) (i * 8 + j) omega ∙ in_row row i j found below
+
+pub row_at : (rows : List (List ℕ)) (t : ℕ) {row : List ℕ} → get_elem? rows t ≡ some row
+    → get_or (all_unpacked rows) t [] ≡ unpacked row
+row_at [] _ found = absurd (grind only found)
+row_at (_ ∷ _) zero found = grind only found
+row_at (_ ∷ rows) (suc t) found = row_at rows t found
+
+-- A block that has an entry is one of the rows.
+pub is_a_row : (rows : List (List ℕ)) (t j : ℕ) {x : ℕ} → get_elem? (get_or rows t []) j ≡ some x → t < length rows
+is_a_row [] _ _ is = absurd (grind only is)
+is_a_row (_ ∷ _) zero _ _ = omega
+is_a_row (_ ∷ rows) (suc t) j is = omega only (is_a_row rows t j is)
+
+pub same_count : (rows : List (List ℕ)) → length (all_unpacked rows) ≡ length rows
+same_count [] = refl
+same_count (_ ∷ rows) = ap suc (same_count rows)
+
+-- ---- The classes. The list is in order, so the walk drops each range when it is behind.
+
+abbrev pub Ranges : Type 0
+Ranges = List (ℕ × ℕ × BidiClass)
+
+abbrev pub in_order : (low : ℕ) → Ranges → Bool
+in_order _ [] = true
+in_order low (range ∷ rest) = leb low range.0 && leb range.0 range.1 && in_order (suc range.1) rest
+
+abbrev pub ahead : (c : ℕ) → Ranges → Ranges
+ahead _ [] = []
+ahead c (range ∷ rest) = cond (ltb range.1 c) (ahead c rest) (range ∷ rest)
+
+abbrev pub first_code : (c : ℕ) → Ranges → ℕ
+first_code _ [] = 9
+first_code c (range ∷ _) = cond (leb range.0 c) (code_of range.2) 9
+
+abbrev pub none_before : (end : ℕ) → Ranges → Bool
+none_before _ [] = true
+none_before end (range ∷ _) = leb end range.0
+
+abbrev pub fine_rows : (c : ℕ) → Ranges → List ℕ → Bool
+fine_rows _ _ [] = true
+fine_rows c ranges (code ∷ rows) =
+    let left = ahead c ranges in eqb code (first_code c left) && fine_rows (suc c) left rows
+
+abbrev pub fine_block : (blocks : List (List ℕ)) (from : ℕ) → Ranges → (t : ℕ) → Bool
+fine_block blocks from left t =
+    let block = get_or blocks t [] in
+    cond (eqb t 0) (none_before (from + 128) left) (eqb (length block) 128 && fine_rows from left block)
+
+abbrev pub walk : (blocks : List (List ℕ)) (from : ℕ) → Ranges → (index : List ℕ) → Bool
+walk _ _ _ [] = true
+walk blocks from ranges (t ∷ index) =
+    let left = ahead from ranges in fine_block blocks from left t && walk blocks (from + 128) left index
+
+code_of_l : code_of L ≡ 9
+unfolding code_of
+code_of_l = refl
+
+pub split : {A : Type 0} (b : Bool) → (b ≡ true → A) → (b ≡ false → A) → A
+split true yes_case _ = yes_case refl
+split false _ no_case = no_case refl
+
+lower : (low high : ℕ) (ranges : Ranges) → low ≤ high → in_order high ranges ≡ true → in_order low ranges ≡ true
+lower _ _ [] _ _ = refl
+lower low high (range ∷ rest) less is = grind only (is, less)
+
+ahead_order : (c : ℕ) (ranges : Ranges) → in_order 0 ranges ≡ true → in_order 0 (ahead c ranges) ≡ true
+ahead_order _ [] _ = refl
+ahead_order c (range ∷ rest) is =
+    let later = ahead_order c rest (lower 0 (suc range.1) rest omega (grind_qf only is)) in
+    split (ltb range.1 c)
+      (λ behind. ap (λ it. in_order 0 (cond it (ahead c rest) (range ∷ rest))) behind ∙ later)
+      (λ isn't. ap (λ it. in_order 0 (cond it (ahead c rest) (range ∷ rest))) isn't ∙ is)
+
+ahead_same : (c d : ℕ) (ranges : Ranges) → c ≤ d → class_in (ahead c ranges) d ≡ class_in ranges d
+ahead_same _ _ [] _ = refl
+ahead_same c d (range ∷ rest) less =
+    let later = ahead_same c d rest less in
+    split (ltb range.1 c)
+      (λ behind.
+        let missed : class_in (range ∷ rest) d ≡ class_in rest d = grind only (behind, less) in
+        ap (λ it. class_in (cond it (ahead c rest) (range ∷ rest)) d) behind ∙ later ∙ sym missed)
+      (λ isn't. ap (λ it. class_in (cond it (ahead c rest) (range ∷ rest)) d) isn't)
+
+none_yet : (low c : ℕ) (ranges : Ranges) → in_order low ranges ≡ true → c < low → class_in ranges c ≡ L
+none_yet _ _ [] _ _ = refl
+none_yet low c (range ∷ rest) is before =
+    let missed : class_in (range ∷ rest) c ≡ class_in rest c = grind only (is, before) in
+    missed ∙ none_yet (suc range.1) c rest (grind_qf only is) (grind only (is, before))
+
+first_is : (c : ℕ) (ranges : Ranges) → in_order 0 ranges ≡ true → first_code c (ahead c ranges) ≡ code_of (class_in ranges c)
+unfolding code_of
+first_is _ [] _ = refl
+first_is c (range ∷ rest) is =
+    let after : in_order (suc range.1) rest ≡ true = grind_qf only is in
+    let later = first_is c rest (lower 0 (suc range.1) rest omega after) in
+    split (ltb range.1 c)
+      (λ behind.
+        let missed : class_in (range ∷ rest) c ≡ class_in rest c = grind only behind in
+        ap (λ it. first_code c (cond it (ahead c rest) (range ∷ rest))) behind ∙ later ∙ ap code_of (sym missed))
+      (λ isn't.
+        ap (λ it. first_code c (cond it (ahead c rest) (range ∷ rest))) isn't
+        ∙ split (leb range.0 c)
+            (λ from.
+              let hit : class_in (range ∷ rest) c ≡ range.2 = grind only (isn't, from) in
+              ap (λ it. cond it (code_of range.2) 9) from ∙ ap code_of (sym hit))
+            (λ from.
+              let missed : class_in (range ∷ rest) c ≡ class_in rest c = grind only from in
+              let beyond : class_in rest c ≡ L = none_yet (suc range.1) c rest after (grind only (from, is)) in
+              ap (λ it. cond it (code_of range.2) 9) from ∙ ap code_of (sym (missed ∙ beyond))))
+
+fine_at : (rows : List ℕ) (c : ℕ) (ranges : Ranges) (j : ℕ)
+    → fine_rows c ranges rows ≡ true → in_order 0 ranges ≡ true → j < length rows
+    → get_elem? rows j ≡ some (code_of (class_in ranges (c + j)))
+fine_at [] _ _ _ _ _ below = absurd (omega only below)
+fine_at (code ∷ _) c ranges zero is order _ =
+    let first : code ≡ first_code c (ahead c ranges) = grind only is in
+    ap some (first ∙ first_is c ranges order ∙ ap (λ it. code_of (class_in ranges it)) {x = c} {y = c + 0} omega)
+fine_at (code ∷ rows) c ranges (suc j) is order below =
+    let rest : fine_rows (suc c) (ahead c ranges) rows ≡ true = grind_qf only is in
+    fine_at rows (suc c) (ahead c ranges) j rest (ahead_order c ranges order) (omega only below)
+    ∙ ap (λ it. some (code_of it)) (
+      ahead_same c (suc c + j) ranges omega ∙ ap (class_in ranges) {x = suc c + j} {y = c + suc j} omega)
+
+none_there : (end c : ℕ) (ranges : Ranges) → none_before end ranges ≡ true → in_order 0 ranges ≡ true → c < end
+    → class_in ranges c ≡ L
+none_there _ _ [] _ _ _ = refl
+none_there end c (range ∷ rest) is order before =
+    let missed : class_in (range ∷ rest) c ≡ class_in rest c = grind only (is, before) in
+    missed ∙ none_yet (suc range.1) c rest (grind_qf only order) (grind only (is, before, order))
+
+abbrev pub all_nine : List ℕ → Bool
+all_nine [] = true
+all_nine (code ∷ rows) = eqb code 9 && all_nine rows
+
+nine_at : (rows : List ℕ) (j : ℕ) → all_nine rows ≡ true → j < length rows → get_elem? rows j ≡ some 9
+nine_at [] _ _ below = absurd (omega only below)
+nine_at (code ∷ _) zero is _ = ap some (grind only is)
+nine_at (_ ∷ rows) (suc j) is below = nine_at rows j (grind_qf only is) (omega only below)
+
+pub walk_at : (blocks : List (List ℕ)) (from : ℕ) (ranges : Ranges) (index : List ℕ) (i j : ℕ) {t : ℕ}
+    → walk blocks from ranges index ≡ true → in_order 0 ranges ≡ true
+    → all_nine (get_or blocks 0 []) ≡ true → length (get_or blocks 0 []) ≡ 128
+    → get_elem? index i ≡ some t → j < 128
+    → get_elem? (get_or blocks t []) j ≡ some (code_of (class_in ranges (from + i * 128 + j)))
+walk_at _ _ _ [] _ _ _ _ _ _ found _ = absurd (grind only found)
+walk_at blocks from ranges (first ∷ index) (suc i) j is order nines size found below =
+    let rest : walk blocks (from + 128) (ahead from ranges) index ≡ true = grind_qf only is in
+    walk_at blocks (from + 128) (ahead from ranges) index i j rest (ahead_order from ranges order) nines size found below
+    ∙ ap (λ it. some (code_of it)) (
+      ahead_same from (from + 128 + i * 128 + j) ranges omega
+      ∙ ap (class_in ranges) {x = from + 128 + i * 128 + j} {y = from + suc i * 128 + j} omega)
+walk_at blocks from ranges (first ∷ _) zero j {t = t} is order nines size found below =
+    subst (λ it. get_elem? (get_or blocks it []) j ≡ some (code_of (class_in ranges (from + 0 * 128 + j)))) same
+      (go (eqb first 0) refl)
+  where
+    same : first ≡ t
+    same = grind only found
+    left : Ranges
+    left = ahead from ranges
+    here : fine_block blocks from left first ≡ true
+    here = grind_qf only is
+    place : (c : ℕ) → c ≡ from + j → class_in left c ≡ class_in ranges (from + 0 * 128 + j)
+    place c c_is =
+        ahead_same from c ranges (omega only c_is) ∙ ap (class_in ranges) {x = c} {y = from + 0 * 128 + j} (omega only c_is)
+    go : (b : Bool) → eqb first 0 ≡ b
+        → get_elem? (get_or blocks first []) j ≡ some (code_of (class_in ranges (from + 0 * 128 + j)))
+    go true zero_block =
+        let none : none_before (from + 128) left ≡ true = grind_qf only (here, zero_block) in
+        let block : first ≡ 0 = grind only zero_block in
+        let is_l : class_in left (from + j) ≡ L =
+          none_there (from + 128) (from + j) left none (ahead_order from ranges order) (omega only below) in
+        ap (λ it. get_elem? (get_or blocks it []) j) block ∙ nine_at (get_or blocks 0 []) j nines (omega only (size, below))
+        ∙ ap some (sym code_of_l) ∙ ap (λ it. some (code_of it)) (sym is_l ∙ place (from + j) refl)
+    go false isn't =
+        let fine : fine_rows from left (get_or blocks first []) ≡ true = grind_qf only (here, isn't) in
+        let long : length (get_or blocks first []) ≡ 128 = grind only (here, isn't) in
+        fine_at (get_or blocks first []) from left j fine (ahead_order from ranges order) (omega only (long, below))
+        ∙ ap (λ it. some (code_of it)) (place (from + j) refl)
+
+-- ---- The brackets. An entry is 0, or twice what stands for the pair, and 1 more if the bracket opens.
+
+abbrev pub mark_of : Option (ℕ × Bool) → ℕ
+mark_of none = 0
+mark_of (some bracket) = bracket.0 * 2 + cond bracket.1 1 0
+
+abbrev pub Pairs : Type 0
+Pairs = List (ℕ × ℕ × ℕ)
+
+abbrev pub fine_marks : (c : ℕ) → Pairs → List ℕ → Bool
+fine_marks _ _ [] = true
+fine_marks c pairs (mark ∷ rows) = eqb mark (mark_of (bracket_in pairs c)) && fine_marks (suc c) pairs rows
+
+abbrev pub is_outside : (from end c : ℕ) → Bool
+is_outside from end c = ltb c from || leb end c
+
+abbrev pub none_within : (from end : ℕ) → Pairs → Bool
+none_within _ _ [] = true
+none_within from end (pair ∷ rest) =
+    is_outside from end pair.0 && is_outside from end pair.1 && none_within from end rest
+
+abbrev pub walk_marks : (blocks : List (List ℕ)) (from : ℕ) → Pairs → (index : List ℕ) → Bool
+walk_marks _ _ _ [] = true
+walk_marks blocks from pairs (t ∷ index) =
+    cond (eqb t 0) (none_within from (from + 128) pairs)
+      (let block = get_or blocks t [] in eqb (length block) 128 && fine_marks from pairs block)
+    && walk_marks blocks (from + 128) pairs index
+
+abbrev pub all_zero : List ℕ → Bool
+all_zero [] = true
+all_zero (mark ∷ rows) = eqb mark 0 && all_zero rows
+
+zero_at : (rows : List ℕ) (j : ℕ) → all_zero rows ≡ true → j < length rows → get_elem? rows j ≡ some 0
+zero_at [] _ _ below = absurd (omega only below)
+zero_at (mark ∷ _) zero is _ = ap some (grind only is)
+zero_at (_ ∷ rows) (suc j) is below = zero_at rows j (grind_qf only is) (omega only below)
+
+pub none_in : (from end c : ℕ) (pairs : Pairs) → none_within from end pairs ≡ true → from ≤ c → c < end
+    → bracket_in pairs c ≡ none
+none_in _ _ _ [] _ _ _ = refl
+none_in from end c (pair ∷ rest) is after before =
+    let missed : bracket_in (pair ∷ rest) c ≡ bracket_in rest c = grind only (is, after, before) in
+    missed ∙ none_in from end c rest (grind_qf only is) after before
+
+marks_at : (rows : List ℕ) (c : ℕ) (pairs : Pairs) (j : ℕ) → fine_marks c pairs rows ≡ true → j < length rows
+    → get_elem? rows j ≡ some (mark_of (bracket_in pairs (c + j)))
+marks_at [] _ _ _ _ below = absurd (omega only below)
+marks_at (mark ∷ _) c pairs zero is _ =
+    let first : mark ≡ mark_of (bracket_in pairs c) = grind only is in
+    ap some (first ∙ ap (λ it. mark_of (bracket_in pairs it)) {x = c} {y = c + 0} omega)
+marks_at (_ ∷ rows) c pairs (suc j) is below =
+    marks_at rows (suc c) pairs j (grind_qf only is) (omega only below)
+    ∙ ap (λ it. some (mark_of (bracket_in pairs it))) {x = suc c + j} {y = c + suc j} omega
+
+pub walk_marks_at : (blocks : List (List ℕ)) (from : ℕ) (pairs : Pairs) (index : List ℕ) (i j : ℕ) {t : ℕ}
+    → walk_marks blocks from pairs index ≡ true
+    → all_zero (get_or blocks 0 []) ≡ true → length (get_or blocks 0 []) ≡ 128
+    → get_elem? index i ≡ some t → j < 128
+    → get_elem? (get_or blocks t []) j ≡ some (mark_of (bracket_in pairs (from + i * 128 + j)))
+walk_marks_at _ _ _ [] _ _ _ _ _ found _ = absurd (grind only found)
+walk_marks_at blocks from pairs (_ ∷ index) (suc i) j is zeros size found below =
+    walk_marks_at blocks (from + 128) pairs index i j (grind_qf only is) zeros size found below
+    ∙ ap (λ it. some (mark_of (bracket_in pairs it))) {x = from + 128 + i * 128 + j} {y = from + suc i * 128 + j} omega
+walk_marks_at blocks from pairs (first ∷ index) zero j {t = t} is zeros size found below =
+    subst (λ it. get_elem? (get_or blocks it []) j ≡ some (mark_of (bracket_in pairs (from + 0 * 128 + j)))) same
+      (go (eqb first 0) refl)
+  where
+    same : first ≡ t
+    same = grind only found
+    block : List ℕ
+    block = get_or blocks first []
+    go : (b : Bool) → eqb first 0 ≡ b
+        → get_elem? (get_or blocks first []) j ≡ some (mark_of (bracket_in pairs (from + 0 * 128 + j)))
+    go true zero_block =
+        let none : none_within from (from + 128) pairs ≡ true = grind_qf only (is, zero_block) in
+        let first_is : first ≡ 0 = grind only zero_block in
+        ap (λ it. get_elem? (get_or blocks it []) j) first_is
+        ∙ zero_at (get_or blocks 0 []) j zeros (omega only (size, below))
+        ∙ ap (λ it. some (mark_of it))
+            (sym (none_in from (from + 128) (from + 0 * 128 + j) pairs none omega (omega only below)))
+    go false isn't =
+        let fine : fine_marks from pairs (get_or blocks first []) ≡ true = grind_qf only (is, isn't) in
+        let long : length (get_or blocks first []) ≡ 128 = grind only (is, isn't) in
+        marks_at (get_or blocks first []) from pairs j fine (omega only (long, below))
+        ∙ ap (λ it. some (mark_of (bracket_in pairs it))) {x = from + j} {y = from + 0 * 128 + j} omega

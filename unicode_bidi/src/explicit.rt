@@ -1,0 +1,245 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Explicit levels and directions (X1 to X8), and removing characters (X9).
+
+use std::marker::Model;
+
+use crate::class::BidiClass::{self, *};
+use crate::class::{is_pdi, is_removed, is_rightward, is_separator};
+
+ghost { from std.List use reverse };
+
+/// The highest level that these rules give.
+const MAX_DEPTH: u8 = 125;
+
+/// A character that X9 keeps, with its level and its current type.
+#[derive(Clone, Copy)]
+pub(crate) struct Kept {
+    pub(crate) c: char,
+    pub(crate) level: u8,
+    pub(crate) t: BidiClass,
+    ghost valid: { level ≤ 125 },
+}
+
+impl Model for Kept {
+    ghost Value = { specs.Kept };
+    ghost Kept = { λ c level t. record { char = c; level = level; type = t } };
+}
+
+/// An entry of the directional status stack.
+#[derive(Clone, Copy)]
+pub(crate) struct Entry {
+    level: u8,
+    direction: Option<BidiClass>,
+    isolate: bool,
+    ghost valid: { level ≤ 125 },
+}
+
+impl Model for Entry {
+    ghost Value = { specs.Entry };
+    ghost Entry = { λ level direction isolate. record { level = level; override = direction; isolate = isolate } };
+}
+
+/// The status during X1 to X8.
+#[derive(Drop)]
+struct Status {
+    /// The last entry is at the end.
+    stack: Vec<Entry>,
+    overflow_isolates: usize,
+    overflow_embeddings: usize,
+    valid_isolates: usize,
+}
+
+impl Model for Status {
+    ghost Value = { specs.Status };
+    ghost Status = {
+        λ stack overflow_isolates overflow_embeddings valid_isolates.
+          record {
+            stack = reverse stack;
+            overflow_isolates = overflow_isolates;
+            overflow_embeddings = overflow_embeddings;
+            valid_isolates = valid_isolates;
+          }
+    };
+}
+
+/// The least odd level greater than this, or the least even one.
+#[inline]
+fn next_level(odd: bool, level: u8) -> u8
+    requires { level ≤ 125 }
+    ensures { result ≡ specs.next_level odd level }
+{
+    if odd { level + 1 + level % 2 } else { level + 2 - level % 2 }
+}
+
+#[inline]
+fn override_by(t: BidiClass) -> Option<BidiClass>
+    ensures { result ≡ specs.override_by t }
+{
+    match t {
+        RLO => Some(R),
+        LRO => Some(L),
+        _ => None,
+    }
+}
+
+impl Status {
+    /// X1
+    fn new(level: u8) -> Status
+        requires { level ≤ 125 }
+        ensures { result ≡ specs.started level }
+    {
+        let mut stack = Vec::with_capacity(16);
+        stack.push(Entry { level, direction: None, isolate: false });
+        Status { stack, overflow_isolates: 0, overflow_embeddings: 0, valid_isolates: 0 }
+    }
+
+    #[inline]
+    fn last(&self) -> Entry
+        ensures { result ≡ specs.last_entry self.now.stack }
+    {
+        let len = self.stack.len();
+        if len == 0 {
+            return Entry { level: 0, direction: None, isolate: false };
+        }
+        self.stack[len - 1]
+    }
+
+    #[inline]
+    fn is_valid(&self, new: u8) -> bool
+        ensures { result ≡ specs.is_valid self.now new }
+    {
+        new <= MAX_DEPTH && self.overflow_isolates == 0 && self.overflow_embeddings == 0
+    }
+
+    /// X2 to X5: RLE, LRE, RLO and LRO.
+    fn embed(&mut self, t: BidiClass)
+        requires { self.old.overflow_embeddings < 2 ^ 64 - 1 }
+        ensures { self.new ≡ specs.embed self.old t }
+    {
+        let level = next_level(is_rightward(t), self.last().level);
+        if self.is_valid(level) {
+            self.stack.push(Entry { level, direction: override_by(t), isolate: false });
+        } else if self.overflow_isolates == 0 {
+            self.overflow_embeddings += 1;
+        }
+    }
+
+    /// X5a to X5c: RLI, LRI and FSI.
+    fn isolate(&mut self, t: BidiClass)
+        requires isolates { self.old.overflow_isolates < 2 ^ 64 - 1 }
+        requires valid { self.old.valid_isolates < 2 ^ 64 - 1 }
+        ensures { self.new ≡ specs.isolate self.old t }
+    {
+        let level = next_level(is_rightward(t), self.last().level);
+        if self.is_valid(level) {
+            self.stack.push(Entry { level, direction: None, isolate: true });
+            self.valid_isolates += 1;
+        } else {
+            self.overflow_isolates += 1;
+        }
+    }
+
+    /// X6a: PDI.
+    fn end_isolate(&mut self)
+        ensures { self.new ≡ specs.end_isolate self.old }
+    {
+        if self.overflow_isolates > 0 {
+            self.overflow_isolates -= 1;
+        } else if self.valid_isolates > 0 {
+            close_isolate(&mut self.stack);
+            self.overflow_embeddings = 0;
+            self.valid_isolates -= 1;
+        }
+    }
+
+    /// X7: PDF.
+    fn end_embedding(&mut self)
+        ensures { self.new ≡ specs.end_embedding self.old }
+    {
+        if self.overflow_isolates > 0 {
+            return;
+        }
+        if self.overflow_embeddings > 0 {
+            self.overflow_embeddings -= 1;
+        } else if self.stack.len() >= 2 && !self.last().isolate {
+            self.stack.pop();
+        }
+    }
+
+    fn step(&mut self, t: BidiClass)
+        requires isolates { self.old.overflow_isolates < 2 ^ 64 - 1 }
+        requires embeddings { self.old.overflow_embeddings < 2 ^ 64 - 1 }
+        requires valid { self.old.valid_isolates < 2 ^ 64 - 1 }
+        ensures { self.new ≡ specs.step self.old t }
+    {
+        match t {
+            RLE | LRE | RLO | LRO => self.embed(t),
+            RLI | LRI | FSI => self.isolate(t),
+            PDI => self.end_isolate(),
+            PDF => self.end_embedding(),
+            _ => {}
+        }
+    }
+}
+
+/// Drops the entries down to the last isolate, and it too.
+fn close_isolate(stack: &mut Vec<Entry>)
+    ensures { reverse stack.new ≡ specs.close_isolate (reverse stack.old) }
+{
+    while let Some(entry) = stack.pop() {
+        if entry.isolate {
+            return;
+        }
+    }
+}
+
+/// Whether a type is one that changes the status.
+#[inline(always)]
+fn is_formatting(t: BidiClass) -> bool
+    ensures { result ≡ false → (s : specs.Status) → specs.step s t ≡ s }
+    ensures separates { result ≡ true → specs.is_separator t ≡ false }
+{
+    matches!(t, RLE | LRE | RLO | LRO | RLI | LRI | FSI | PDI | PDF)
+}
+
+/// X1 to X9, for one paragraph. `types` has the types after X5c.
+pub(crate) fn explicit(text: &[char], types: &[BidiClass], level: u8) -> Vec<Kept>
+    requires same { length text.now ≡ length types.now }
+    requires low { level ≤ 125 }
+    ensures { result ≡ specs.explicit level (specs.started level) text.now types.now }
+{
+    let mut units = Vec::with_capacity(text.len());
+    let mut status = Status::new(level);
+    let mut entry = status.last();
+    let mut i = 0;
+    while i < text.len() {
+        let t = types[i];
+        if is_formatting(t) {
+            let before = entry;
+            status.step(t);
+            entry = status.last();
+            if !is_removed(t) {
+                let by = if is_pdi(t) { entry } else { before };
+                units.push(Kept { c: text[i], level: by.level, t: overridden(by.direction, t) });
+            }
+        } else if is_separator(t) {
+            units.push(Kept { c: text[i], level, t });
+        } else if !is_removed(t) {
+            units.push(Kept { c: text[i], level: entry.level, t: overridden(entry.direction, t) });
+        }
+        i += 1;
+    }
+    units
+}
+
+#[inline(always)]
+fn overridden(direction: Option<BidiClass>, t: BidiClass) -> BidiClass
+    ensures { result ≡ specs.overridden direction t }
+{
+    match direction {
+        Some(direction) => direction,
+        None => t,
+    }
+}

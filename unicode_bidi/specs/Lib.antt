@@ -1,0 +1,844 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The Unicode Bidirectional Algorithm, as UAX #9 for Unicode 16.0.0 (revision 50) defines it, rule by rule and in its
+-- order. Each part names the definitions and rules of the standard that it follows.
+--
+-- A character is its number, and a text is the list of its characters. A level is a number.
+
+pub mod Data
+pub mod Laws
+pub mod Runs
+pub mod Tables
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from Rattle.core.types use ops-range-Range as Range
+from Rattle.unicode_bidi.specs.Data use brackets, classes
+from Rattle.unicode_bidi.types use
+    AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, Ltr, Mixed, NSM, ON, PDF, PDI, R, RLE, RLI, RLO, Rtl, S, WS,
+    class-BidiClass as BidiClass, class-Direction as Direction, info-ParagraphInfo as ParagraphInfo
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- The types of characters (BD1), and groups of them
+
+abbrev pub class_in : List (ℕ × ℕ × BidiClass) → ℕ → BidiClass
+class_in [] _ = L
+class_in (range ∷ rest) c = cond (leb range.0 c && leb c range.1) range.2 (class_in rest c)
+
+unfoldable pub class_of : ℕ → BidiClass
+class_of = class_in classes
+
+-- BD8: an isolate initiator.
+unfoldable pub is_initiator : BidiClass → Bool
+is_initiator LRI = true
+is_initiator RLI = true
+is_initiator FSI = true
+is_initiator _ = false
+
+unfoldable pub is_pdi : BidiClass → Bool
+is_pdi PDI = true
+is_pdi _ = false
+
+unfoldable pub is_fsi : BidiClass → Bool
+is_fsi FSI = true
+is_fsi _ = false
+
+-- L, AL or R, which P2 looks for.
+unfoldable pub is_strong : BidiClass → Bool
+is_strong L = true
+is_strong AL = true
+is_strong R = true
+is_strong _ = false
+
+unfoldable pub is_separator : BidiClass → Bool
+is_separator B = true
+is_separator _ = false
+
+-- What X9 removes.
+unfoldable pub is_removed : BidiClass → Bool
+is_removed RLE = true
+is_removed LRE = true
+is_removed RLO = true
+is_removed LRO = true
+is_removed PDF = true
+is_removed BN = true
+is_removed _ = false
+
+unfoldable pub is_l : BidiClass → Bool
+is_l L = true
+is_l _ = false
+
+unfoldable pub is_al : BidiClass → Bool
+is_al AL = true
+is_al _ = false
+
+unfoldable pub is_en : BidiClass → Bool
+is_en EN = true
+is_en _ = false
+
+unfoldable pub is_an : BidiClass → Bool
+is_an AN = true
+is_an _ = false
+
+unfoldable pub is_es : BidiClass → Bool
+is_es ES = true
+is_es _ = false
+
+unfoldable pub is_cs : BidiClass → Bool
+is_cs CS = true
+is_cs _ = false
+
+unfoldable pub is_et : BidiClass → Bool
+is_et ET = true
+is_et _ = false
+
+unfoldable pub is_on : BidiClass → Bool
+is_on ON = true
+is_on _ = false
+
+-- NI: a neutral or isolate formatting character.
+unfoldable pub is_neutral : BidiClass → Bool
+is_neutral B = true
+is_neutral S = true
+is_neutral WS = true
+is_neutral ON = true
+is_neutral FSI = true
+is_neutral LRI = true
+is_neutral RLI = true
+is_neutral PDI = true
+is_neutral _ = false
+
+unfoldable pub is_nsm : BidiClass → Bool
+is_nsm NSM = true
+is_nsm _ = false
+
+-- BD3: the direction of a level.
+unfoldable pub direction_of : ℕ → BidiClass
+direction_of level = cond (eqb (level % 2) 0) L R
+
+abbrev pub one_more : Option ℕ → Option ℕ
+one_more none = none
+one_more (some n) = some (suc n)
+
+-- Each number of the list is at most this.
+abbrev pub AtMost : ℕ → List ℕ → Type 0
+AtMost _ [] = Unit {0}
+AtMost most (n ∷ rest) = (n ≤ most) × AtMost most rest
+
+abbrev pub AllBelow : ℕ → List ℕ → Type 0
+AllBelow _ [] = Unit {0}
+AllBelow end (n ∷ rest) = (n < end) × AllBelow end rest
+
+-- ---- 3.3.1 The paragraph level
+
+-- P1: a paragraph separator is kept with the paragraph before it.
+abbrev pub begin_with : ℕ → List (List ℕ) → List (List ℕ)
+begin_with c [] = [ [ c ] ]
+begin_with c (paragraph ∷ rest) = (c ∷ paragraph) ∷ rest
+
+unfoldable pub paragraphs : List ℕ → List (List ℕ)
+paragraphs [] = []
+paragraphs (c ∷ text) =
+    cond (is_separator (class_of c)) ([ c ] ∷ paragraphs text) (begin_with c (paragraphs text))
+
+-- P2: the first character of type L, AL or R outside of isolates. `depth` counts the isolates around the place.
+unfoldable pub first_strong : (depth : ℕ) → List BidiClass → Option BidiClass
+first_strong _ [] = none
+first_strong depth (t ∷ rest) =
+    cond (is_initiator t) (first_strong (suc depth) rest) (
+      cond (is_pdi t) (first_strong (depth - 1) rest) (
+        cond (is_strong t && eqb depth 0) (some t) (first_strong depth rest)))
+
+-- P3
+unfoldable pub level_by : Option BidiClass → ℕ
+level_by none = 0
+level_by (some L) = 0
+level_by (some _) = 1
+
+-- HL1: a caller may give the level instead.
+unfoldable pub paragraph_level : (given : Option ℕ) → List BidiClass → ℕ
+paragraph_level (some level) _ = level
+paragraph_level none types = level_by (first_strong 0 types)
+
+-- ---- 3.3.2 Explicit levels and directions
+
+-- BD9: how many characters lie between an isolate initiator and its matching PDI, if there is one, where the list is what
+-- comes after the initiator. `depth` is the counter of the standard, less one.
+unfoldable pub matching_pdi : (depth : ℕ) → List BidiClass → Option ℕ
+matching_pdi _ [] = none
+matching_pdi depth (t ∷ rest) =
+    cond (is_initiator t) (one_more (matching_pdi (suc depth) rest)) (
+      cond (is_pdi t) (cond (eqb depth 0) (some 0) (one_more (matching_pdi (depth - 1) rest)))
+        (one_more (matching_pdi depth rest)))
+
+unfoldable pub inside : List BidiClass → List BidiClass
+inside rest = elim (matching_pdi 0 rest) [ some n ↦ take n rest | none ↦ rest ]
+
+-- X5c: an FSI is treated as an RLI if P2 and P3 give level 1 for what is inside of the isolate, and otherwise as an
+-- LRI. If P2 finds nothing, then the type stays FSI, which X5b treats as an LRI.
+unfoldable pub isolate_by : Option BidiClass → BidiClass
+isolate_by none = FSI
+isolate_by (some L) = LRI
+isolate_by (some _) = RLI
+
+unfoldable pub resolve_isolates : List BidiClass → List BidiClass
+resolve_isolates [] = []
+resolve_isolates (t ∷ rest) = cond (is_fsi t) (isolate_by (first_strong 0 (inside rest))) t ∷ resolve_isolates rest
+
+-- BD6: the directional override status is neutral, or the direction that it sets.
+unfoldable pub overridden : (override : Option BidiClass) → BidiClass → BidiClass
+overridden none t = t
+overridden (some direction) _ = direction
+
+-- An entry of the directional status stack.
+pub record Entry : Type 0 where
+  pub level : ℕ
+  pub override : Option BidiClass
+  pub isolate : Bool
+
+-- The directional status stack, the last entry first, and the three counters.
+pub record Status : Type 0 where
+  pub stack : List Entry
+  pub overflow_isolates : ℕ
+  pub overflow_embeddings : ℕ
+  pub valid_isolates : ℕ
+
+abbrev pub max_depth : ℕ
+max_depth = 125
+
+-- The stack is never empty, so what this says of an empty one doesn't matter.
+abbrev pub last_entry : List Entry → Entry
+last_entry [] = record { level = 0; override = none; isolate = false }
+last_entry (entry ∷ _) = entry
+
+-- X1
+abbrev pub started : (paragraph_level : ℕ) → Status
+started level =
+    record {
+      stack = [ record { level = level; override = none; isolate = false } ];
+      overflow_isolates = 0;
+      overflow_embeddings = 0;
+      valid_isolates = 0;
+    }
+
+unfoldable pub is_rightward : BidiClass → Bool
+is_rightward RLE = true
+is_rightward RLO = true
+is_rightward RLI = true
+is_rightward _ = false
+
+-- The least odd level greater than this, or the least even one.
+unfoldable pub next_level : (odd : Bool) → ℕ → ℕ
+next_level odd level = cond odd (level + 1 + level % 2) (level + 2 - level % 2)
+
+unfoldable pub override_by : BidiClass → Option BidiClass
+override_by RLO = some R
+override_by LRO = some L
+override_by _ = none
+
+-- Whether an initiator is valid, where `new` is the level that it asks for.
+unfoldable pub is_valid : Status → (new : ℕ) → Bool
+is_valid s new = leb new max_depth && eqb s.overflow_isolates 0 && eqb s.overflow_embeddings 0
+
+-- X2 to X5: RLE, LRE, RLO and LRO.
+unfoldable pub embed : Status → BidiClass → Status
+embed s t =
+    let new = next_level (is_rightward t) (last_entry s.stack).level in
+    cond (is_valid s new)
+      (record s { stack = record { level = new; override = override_by t; isolate = false } ∷ s.stack })
+      (cond (eqb s.overflow_isolates 0) (record s { overflow_embeddings = s.overflow_embeddings + 1 }) s)
+
+-- X5a to X5c: RLI, LRI and FSI.
+unfoldable pub isolate : Status → BidiClass → Status
+isolate s t =
+    let new = next_level (is_rightward t) (last_entry s.stack).level in
+    cond (is_valid s new)
+      (record s {
+        stack = record { level = new; override = none; isolate = true } ∷ s.stack;
+        valid_isolates = s.valid_isolates + 1;
+      })
+      (record s { overflow_isolates = s.overflow_isolates + 1 })
+
+-- X6a: PDI. This drops the entries down to the last isolate, and it too.
+unfoldable pub close_isolate : List Entry → List Entry
+close_isolate [] = []
+close_isolate (entry ∷ stack) = cond entry.isolate stack (close_isolate stack)
+
+unfoldable pub end_isolate : Status → Status
+end_isolate s =
+    cond (ltb 0 s.overflow_isolates) (record s { overflow_isolates = s.overflow_isolates - 1 }) (
+      cond (eqb s.valid_isolates 0) s
+        (record s {
+          stack = close_isolate s.stack;
+          overflow_embeddings = 0;
+          valid_isolates = s.valid_isolates - 1;
+        }))
+
+-- X7: PDF
+abbrev pub close_embedding : List Entry → List Entry
+close_embedding [] = []
+close_embedding (entry ∷ []) = [ entry ]
+close_embedding (entry ∷ lower ∷ stack) = cond entry.isolate (entry ∷ lower ∷ stack) (lower ∷ stack)
+
+unfoldable pub end_embedding : Status → Status
+end_embedding s =
+    cond (ltb 0 s.overflow_isolates) s (
+      cond (ltb 0 s.overflow_embeddings) (record s { overflow_embeddings = s.overflow_embeddings - 1 })
+        (record s { stack = close_embedding s.stack }))
+
+-- What a character does to the status, by its type.
+unfoldable pub step : Status → BidiClass → Status
+step s RLE = embed s RLE
+step s LRE = embed s LRE
+step s RLO = embed s RLO
+step s LRO = embed s LRO
+step s RLI = isolate s RLI
+step s LRI = isolate s LRI
+step s FSI = isolate s FSI
+step s PDI = end_isolate s
+step s PDF = end_embedding s
+step s _ = s
+
+-- A character that X9 keeps, with its level and its current type.
+pub record Kept : Type 0 where
+  pub char : ℕ
+  pub level : ℕ
+  pub type : BidiClass
+
+-- X5a to X6a: an isolate initiator, a PDI and any other character take the level and the override of the last entry. For
+-- an initiator that is the entry before the rule, and for a PDI the one after it. X8: a separator takes the paragraph
+-- level.
+unfoldable pub placed : ℕ → (before after : Status) → ℕ → BidiClass → Kept
+placed para before after c t =
+    let entry = last_entry (cond (is_pdi t) after before).stack in
+    cond (is_separator t) (record { char = c; level = para; type = t })
+      (record { char = c; level = entry.level; type = overridden entry.override t })
+
+-- X1 to X8, one character after the other, and X9: RLE, LRE, RLO, LRO, PDF and BN are removed. So their levels don't
+-- matter, and aren't given.
+unfoldable pub explicit : ℕ → Status → List ℕ → List BidiClass → List Kept
+explicit _ _ [] _ = []
+explicit _ _ (_ ∷ _) [] = []
+explicit para s (c ∷ text) (t ∷ types) =
+    let after = step s t in
+    cond (is_removed t) (explicit para after text types) (placed para s after c t ∷ explicit para after text types)
+
+-- ---- 3.3.3 Preparations for implicit processing
+
+-- From here on, a place is a place in the list of the units that are left, counted from 0.
+
+-- BD7: the level runs, each as the list of its units.
+abbrev pub join : Kept → List (List Kept) → List (List Kept)
+join u [] = [ [ u ] ]
+join u ([] ∷ runs) = [ u ] ∷ runs
+join u ((v ∷ run) ∷ runs) = cond (eqb u.level v.level) ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs)
+
+unfoldable pub level_runs : List Kept → List (List Kept)
+level_runs [] = []
+level_runs (u ∷ units) = join u (level_runs units)
+
+abbrev pub run_at : List (List Kept) → ℕ → List Kept
+run_at runs k = get_or runs k []
+
+abbrev pub nobody : Kept
+nobody = record { char = 0; level = 0; type = ON }
+
+abbrev pub first_of : List Kept → Kept
+first_of [] = nobody
+first_of (u ∷ _) = u
+
+abbrev pub last_of : List Kept → Kept
+last_of [] = nobody
+last_of (u ∷ []) = u
+last_of (_ ∷ v ∷ run) = last_of (v ∷ run)
+
+abbrev pub all_units : List (List Kept) → List Kept
+all_units [] = []
+all_units (run ∷ runs) = run ++ all_units runs
+
+-- The number of the run that starts this many units on.
+unfoldable pub run_after : ℕ → List (List Kept) → Option ℕ
+run_after _ [] = none
+run_after n (run ∷ runs) =
+    cond (eqb n 0) (some 0) (cond (ltb n (length run)) none (one_more (run_after (n - length run) runs)))
+
+abbrev pub shifted : ℕ → Option ℕ → Option ℕ
+shifted _ none = none
+shifted by (some n) = some (by + n)
+
+-- BD13: the run after this one in its isolating run sequence. If the last character of run `k` is an isolate initiator
+-- whose matching PDI is the first character of a run, then it is that run.
+unfoldable pub next_run : List (List Kept) → ℕ → Option ℕ
+next_run runs k =
+    let later = drop (suc k) runs in
+    cond (is_initiator (class_of (last_of (run_at runs k)).char))
+      (elim (matching_pdi 0 (map (λ u. class_of u.char) (all_units later))) [
+        some n ↦ shifted (suc k) (run_after n later)
+      | none ↦ none
+      ])
+      none
+
+abbrev pub names : ℕ → Option ℕ → Bool
+names _ none = false
+names m (some n) = eqb m n
+
+-- Whether run `m` comes after one of the first `k` runs in its sequence.
+unfoldable pub is_continued : List (List Kept) → (k m : ℕ) → Bool
+is_continued _ zero _ = false
+is_continued runs (suc k) m = names m (next_run runs k) || is_continued runs k m
+
+-- The numbers of the runs of the sequence that starts with run `k`. No sequence has more runs than there are.
+unfoldable pub sequence_from : (at_most : ℕ) → List (List Kept) → ℕ → List ℕ
+sequence_from zero _ _ = []
+sequence_from (suc most) runs k = k ∷ elim (next_run runs k) [ some m ↦ sequence_from most runs m | none ↦ [] ]
+
+-- X10: the level of what comes before the sequence, and of what comes after it.
+unfoldable pub level_before : ℕ → List (List Kept) → (first : ℕ) → ℕ
+level_before para _ zero = para
+level_before _ runs (suc k) = (last_of (run_at runs k)).level
+
+unfoldable pub level_after : ℕ → List (List Kept) → (last : ℕ) → ℕ
+level_after para runs last =
+    cond (is_initiator (class_of (last_of (run_at runs last)).char)) para (
+      cond (ltb (suc last) (length runs)) (first_of (run_at runs (suc last))).level para)
+
+abbrev pub higher : ℕ → ℕ → ℕ
+higher a b = cond (ltb a b) b a
+
+-- ---- 3.3.4 Resolving weak types. Each rule goes over the types of one isolating run sequence.
+
+unfoldable pub w1 : (previous : BidiClass) → List BidiClass → List BidiClass
+w1 _ [] = []
+w1 previous (t ∷ types) =
+    let new = cond (is_nsm t) (cond (is_initiator previous || is_pdi previous) ON previous) t in new ∷ w1 new types
+
+-- `strong` is the last strong type before the place.
+unfoldable pub w2 : (strong : BidiClass) → List BidiClass → List BidiClass
+w2 _ [] = []
+w2 strong (t ∷ types) = cond (is_en t && is_al strong) AN t ∷ w2 (cond (is_strong t) t strong) types
+
+unfoldable pub w3 : List BidiClass → List BidiClass
+w3 [] = []
+w3 (t ∷ types) = cond (is_al t) R t ∷ w3 types
+
+abbrev pub starts_with : (BidiClass → Bool) → List BidiClass → Bool
+starts_with _ [] = false
+starts_with is (t ∷ _) = is t
+
+unfoldable pub w4 : (previous : BidiClass) → List BidiClass → List BidiClass
+w4 _ [] = []
+w4 previous (t ∷ types) =
+    let new =
+      cond ((is_es t || is_cs t) && is_en previous && starts_with is_en types) EN (
+        cond (is_cs t && is_an previous && starts_with is_an types) AN t) in
+    new ∷ w4 new types
+
+-- Whether a European number comes after any European terminators.
+unfoldable pub reaches_number : List BidiClass → Bool
+reaches_number [] = false
+reaches_number (t ∷ types) = is_en t || (is_et t && reaches_number types)
+
+unfoldable pub w5 : (previous : BidiClass) → List BidiClass → List BidiClass
+w5 _ [] = []
+w5 previous (t ∷ types) =
+    let new = cond (is_et t && (is_en previous || reaches_number types)) EN t in new ∷ w5 new types
+
+unfoldable pub w6 : List BidiClass → List BidiClass
+w6 [] = []
+w6 (t ∷ types) = cond (is_es t || is_et t || is_cs t) ON t ∷ w6 types
+
+unfoldable pub w7 : (strong : BidiClass) → List BidiClass → List BidiClass
+w7 _ [] = []
+w7 strong (t ∷ types) = cond (is_en t && is_l strong) L t ∷ w7 (cond (is_strong t) t strong) types
+
+-- ---- 3.3.5 Resolving neutral and isolate formatting types
+
+-- BD14 and BD15: what stands for the pair of a bracket, and whether the bracket opens.
+abbrev pub bracket_in : List (ℕ × ℕ × ℕ) → ℕ → Option (ℕ × Bool)
+bracket_in [] _ = none
+bracket_in (pair ∷ rest) c =
+    cond (eqb pair.0 c) (some (pair.2, true)) (cond (eqb pair.1 c) (some (pair.2, false)) (bracket_in rest c))
+
+unfoldable pub bracket_of : ℕ → Option (ℕ × Bool)
+bracket_of = bracket_in brackets
+
+unfoldable pub current_bracket : BidiClass → ℕ → Option (ℕ × Bool)
+current_bracket t c = cond (is_on t) (bracket_of c) none
+
+-- BD16. The stack has the open brackets, the last one first, each with its place. This looks for the last one of a pair,
+-- and gives its place and the brackets below it.
+unfoldable pub unwind : (pair : ℕ) → List (ℕ × ℕ) → Option (ℕ × List (ℕ × ℕ))
+unwind _ [] = none
+unwind pair (bracket ∷ stack) = cond (eqb bracket.0 pair) (some (bracket.1, stack)) (unwind pair stack)
+
+-- The list of pairs is in the order of the opening brackets.
+unfoldable pub sorted_in : ℕ × ℕ → List (ℕ × ℕ) → List (ℕ × ℕ)
+sorted_in pair [] = [ pair ]
+sorted_in pair (other ∷ rest) = cond (ltb pair.0 other.0) (pair ∷ other ∷ rest) (other ∷ sorted_in pair rest)
+
+unfoldable pub bracket_pairs :
+    (place : ℕ) (stack found : List (ℕ × ℕ)) → List BidiClass → (text : List ℕ) → List (ℕ × ℕ)
+bracket_pairs _ _ found [] _ = found
+bracket_pairs _ _ found (_ ∷ _) [] = found
+bracket_pairs place stack found (t ∷ types) (c ∷ text) =
+    elim (current_bracket t c) [
+      none ↦ bracket_pairs (suc place) stack found types text
+    | some bracket ↦
+        cond bracket.1
+          (cond (ltb (length stack) 63) (bracket_pairs (suc place) ((bracket.0, place) ∷ stack) found types text) [])
+          (elim (unwind bracket.0 stack) [
+            none ↦ bracket_pairs (suc place) stack found types text
+          | some opened ↦
+              bracket_pairs (suc place) opened.1 (sorted_in (opened.0, place) found) types text
+          ])
+    ]
+
+-- After W1 to W7 a type is L, R, EN, AN or neutral. EN and AN are treated as R.
+unfoldable pub side : BidiClass → BidiClass
+side L = L
+side _ = R
+
+abbrev pub same_side : BidiClass → BidiClass → Bool
+same_side a b = cond (is_l a) (is_l b) (not (is_l b))
+
+unfoldable pub has_strong : List BidiClass → Bool
+has_strong [] = false
+has_strong (t ∷ types) = not (is_neutral t) || has_strong types
+
+unfoldable pub has_side : (direction : BidiClass) → List BidiClass → Bool
+has_side _ [] = false
+has_side direction (t ∷ types) = (not (is_neutral t) && same_side (side t) direction) || has_side direction types
+
+unfoldable pub last_side : (sos : BidiClass) → List BidiClass → BidiClass
+last_side before [] = before
+last_side before (t ∷ types) = last_side (cond (is_neutral t) before (side t)) types
+
+-- N0: the direction of a pair, by what it encloses and what is before it.
+unfoldable pub pair_direction : (e sos : BidiClass) (before enclosed : List BidiClass) → Option BidiClass
+pair_direction e sos before enclosed =
+    cond (has_side e enclosed) (some e) (cond (has_strong enclosed) (some (last_side sos before)) none)
+
+-- A bracket gets its new type, and so do the characters right after it that were NSM before W1.
+unfoldable pub marks_too : BidiClass → List BidiClass → (text : List ℕ) → List BidiClass
+marks_too _ [] _ = []
+marks_too _ (t ∷ types) [] = t ∷ types
+marks_too new (t ∷ types) (c ∷ text) = cond (is_nsm (class_of c)) (new ∷ marks_too new types text) (t ∷ types)
+
+unfoldable pub give : BidiClass → (place : ℕ) → List BidiClass → (text : List ℕ) → List BidiClass
+give _ _ [] _ = []
+give _ _ (t ∷ types) [] = t ∷ types
+give new zero (_ ∷ types) (_ ∷ text) = new ∷ marks_too new types text
+give new (suc place) (t ∷ types) (_ ∷ text) = t ∷ give new place types text
+
+unfoldable pub resolve_pair : (e sos : BidiClass) → (text : List ℕ) → ℕ × ℕ → List BidiClass → List BidiClass
+resolve_pair e sos text pair types =
+    elim (pair_direction e sos (take pair.0 types) (drop (suc pair.0) (take pair.1 types))) [
+      some new ↦ give new pair.1 (give new pair.0 types text) text
+    | none ↦ types
+    ]
+
+unfoldable pub resolve_pairs :
+    (e sos : BidiClass) → (text : List ℕ) → List (ℕ × ℕ) → List BidiClass → List BidiClass
+resolve_pairs _ _ _ [] types = types
+resolve_pairs e sos text (pair ∷ pairs) types = resolve_pairs e sos text pairs (resolve_pair e sos text pair types)
+
+unfoldable pub n0 : (e sos : BidiClass) → (text : List ℕ) → List BidiClass → List BidiClass
+n0 e sos text types = resolve_pairs e sos text (bracket_pairs 0 [] [] types text) types
+
+-- N1: `before` is the side of what is before, and `side_after` that of the next character that isn't neutral.
+unfoldable pub side_after : (eos : BidiClass) → List BidiClass → BidiClass
+side_after eos [] = eos
+side_after eos (t ∷ types) = cond (is_neutral t) (side_after eos types) (side t)
+
+unfoldable pub n1 : (before eos : BidiClass) → List BidiClass → List BidiClass
+n1 _ _ [] = []
+n1 before eos (t ∷ types) =
+    cond (is_neutral t) (cond (same_side before (side_after eos types)) before t ∷ n1 before eos types)
+      (t ∷ n1 (side t) eos types)
+
+unfoldable pub n2 : (e : BidiClass) → List BidiClass → List BidiClass
+n2 _ [] = []
+n2 e (t ∷ types) = cond (is_neutral t) e t ∷ n2 e types
+
+-- ---- 3.3.6 Resolving implicit levels: I1 for an even level, and I2 for an odd one.
+
+unfoldable pub implicit : (level : ℕ) → BidiClass → ℕ
+implicit level t =
+    cond (eqb (level % 2) 0) (cond (is_l t) level (cond (is_en t || is_an t) (level + 2) (level + 1)))
+      (cond (is_l t || is_en t || is_an t) (level + 1) level)
+
+-- ---- All rules for one sequence, and then for one paragraph
+
+unfoldable pub resolve_types : (level : ℕ) (sos eos : BidiClass) → (text : List ℕ) → List BidiClass → List BidiClass
+resolve_types level sos eos text types =
+    let weak = w7 sos (w6 (w5 sos (w4 sos (w3 (w2 sos (w1 sos types)))))) in
+    let e = direction_of level in
+    n2 e (n1 sos eos (n0 e sos text weak))
+
+abbrev pub units_of : List (List Kept) → (sequence : List ℕ) → List Kept
+units_of _ [] = []
+units_of runs (k ∷ ks) = run_at runs k ++ units_of runs ks
+
+abbrev pub last_run : ℕ → List ℕ → ℕ
+last_run k [] = k
+last_run _ (k ∷ ks) = last_run k ks
+
+-- The levels of the units of the sequence that starts with run `first`. They all have one level before this.
+unfoldable pub resolve_sequence : ℕ → List (List Kept) → (first : ℕ) → List ℕ
+resolve_sequence para runs first =
+    let sequence = sequence_from (length runs) runs first in
+    let units = units_of runs sequence in
+    let level = (first_of units).level in
+    let sos = direction_of (higher level (level_before para runs first)) in
+    let eos = direction_of (higher level (level_after para runs (last_run first sequence))) in
+    map (implicit level) (resolve_types level sos eos (map (λ u. u.char) units) (map (λ u. u.type) units))
+
+abbrev pub count_from : (first count : ℕ) → List ℕ
+count_from _ zero = []
+count_from first (suc count) = first ∷ count_from (suc first) count
+
+abbrev pub start_of : List (List Kept) → ℕ → ℕ
+start_of runs k = length (all_units (take k runs))
+
+-- The places of the units of a sequence.
+abbrev pub places_of : List (List Kept) → (sequence : List ℕ) → List ℕ
+places_of _ [] = []
+places_of runs (k ∷ ks) = count_from (start_of runs k) (length (run_at runs k)) ++ places_of runs ks
+
+-- Puts each new level at its place.
+abbrev pub put : (places new levels : List ℕ) → List ℕ
+put [] _ levels = levels
+put (_ ∷ _) [] levels = levels
+put (place ∷ places) (level ∷ new) levels = put places new (set levels place level)
+
+-- X10: the sequences one after the other, for the runs from `k` on. `count` is how many these are.
+unfoldable pub resolve_from : ℕ → List (List Kept) → (count k : ℕ) → (levels : List ℕ) → List ℕ
+resolve_from _ _ zero _ levels = levels
+resolve_from para runs (suc count) k levels =
+    resolve_from para runs count (suc k)
+      (cond (is_continued runs k k) levels
+        (put (places_of runs (sequence_from (length runs) runs k)) (resolve_sequence para runs k) levels))
+
+unfoldable pub resolve_units : ℕ → List Kept → List ℕ
+resolve_units para units =
+    let runs = level_runs units in resolve_from para runs (length runs) 0 (map (λ u. u.level) units)
+
+-- The standard leaves open the level of a character that X9 removes. As section 5.2 advises, it is that of the character
+-- before it, or the paragraph level at the start.
+unfoldable pub with_removed : (previous : ℕ) → (text : List ℕ) → (levels : List ℕ) → List ℕ
+with_removed _ [] _ = []
+with_removed previous (c ∷ text) levels =
+    cond (is_removed (class_of c)) (previous ∷ with_removed previous text levels) (
+      elim levels [
+        [] ↦ previous ∷ with_removed previous text []
+      | level ∷ rest ↦ level ∷ with_removed level text rest
+      ])
+
+-- The level of each character of a paragraph.
+unfoldable pub levels_of : (paragraph_level : ℕ) → (text : List ℕ) → List ℕ
+levels_of para text =
+    with_removed para text (resolve_units para (explicit para (started para) text (resolve_isolates (map class_of text))))
+
+-- ---- A whole text. The Rust crate gives a class and a level for each byte, and counts places in bytes.
+
+abbrev pub width : ℕ → ℕ
+width c = length (encode c)
+
+-- Each value once for every byte of its character.
+unfoldable pub spread : {A : Type 0} → (text : List ℕ) → List A → List A
+spread [] _ = []
+spread (_ ∷ _) [] = []
+spread (c ∷ text) (a ∷ values) = replicate (width c) a ++ spread text values
+
+abbrev pub types_of : List ℕ → List BidiClass
+types_of = map class_of
+
+-- The types after X5c, for each byte.
+unfoldable pub original_classes : List (List ℕ) → List BidiClass
+original_classes [] = []
+original_classes (paragraph ∷ rest) =
+    spread paragraph (resolve_isolates (types_of paragraph)) ++ original_classes rest
+
+-- The levels after X1 to I2, for each byte.
+unfoldable pub levels : (given : Option ℕ) → List (List ℕ) → List ℕ
+levels _ [] = []
+levels given (paragraph ∷ rest) =
+    spread paragraph (levels_of (paragraph_level given (types_of paragraph)) paragraph) ++ levels given rest
+
+-- Where each paragraph starts and ends, and its level.
+unfoldable pub paragraph_infos : (given : Option ℕ) → (start : ℕ) → List (List ℕ) → List (ℕ × ℕ × ℕ)
+paragraph_infos _ _ [] = []
+paragraph_infos given start (paragraph ∷ rest) =
+    let end = start + length (encode_all paragraph) in
+    (start, end, paragraph_level given (types_of paragraph)) ∷ paragraph_infos given end rest
+
+abbrev pub infos : List (ParagraphInfo ℕ) → List (ℕ × ℕ × ℕ)
+infos = map λ info. (info.range.start, info.range.end, info.level)
+
+-- Whether a text has no character of type R, AL or AN, and no embedding, override or isolate.
+unfoldable pub is_directional : BidiClass → Bool
+is_directional R = true
+is_directional AL = true
+is_directional AN = true
+is_directional LRE = true
+is_directional RLE = true
+is_directional LRO = true
+is_directional RLO = true
+is_directional LRI = true
+is_directional RLI = true
+is_directional FSI = true
+is_directional _ = false
+
+abbrev pub is_pure_ltr : List BidiClass → Bool
+is_pure_ltr [] = true
+is_pure_ltr (t ∷ types) = not (is_directional t) && is_pure_ltr types
+
+unfoldable pub base_direction : Option BidiClass → Direction
+base_direction none = Mixed
+base_direction (some L) = Ltr
+base_direction (some _) = Rtl
+
+abbrev pub first_paragraph : List (List ℕ) → List ℕ
+first_paragraph [] = []
+first_paragraph (paragraph ∷ _) = paragraph
+
+-- What P2 finds in the first paragraph in which it finds something.
+unfoldable pub first_found : List (List ℕ) → Option BidiClass
+first_found [] = none
+first_found (paragraph ∷ rest) =
+    elim (first_strong 0 (types_of paragraph)) [ some t ↦ some t | none ↦ first_found rest ]
+
+unfoldable pub is_odd : ℕ → Bool
+is_odd level = eqb (level % 2) 1
+
+abbrev pub any_odd : List ℕ → Bool
+any_odd [] = false
+any_odd (level ∷ rest) = is_odd level || any_odd rest
+
+abbrev pub any_even : List ℕ → Bool
+any_even [] = false
+any_even (level ∷ rest) = not (is_odd level) || any_even rest
+
+-- The Rust crate gives Rtl if there is no level.
+unfoldable pub direction_by : List ℕ → Direction
+direction_by levels = cond (any_even levels) (cond (any_odd levels) Mixed Ltr) Rtl
+
+-- ---- 3.4 Reordering resolved levels, for one line
+
+unfoldable pub is_break : BidiClass → Bool
+is_break B = true
+is_break S = true
+is_break _ = false
+
+unfoldable pub is_blank : BidiClass → Bool
+is_blank WS = true
+is_blank FSI = true
+is_blank LRI = true
+is_blank RLI = true
+is_blank PDI = true
+is_blank t = is_removed t
+
+-- Whether only blanks come before the next separator or the end of the line.
+unfoldable pub ends_blank : List BidiClass → Bool
+ends_blank [] = true
+ends_blank (t ∷ types) = is_break t || (is_blank t && ends_blank types)
+
+-- L1, with section 5.2 for the characters that X9 removes: they count as blanks, and get the level of the character
+-- before them on the line, or the paragraph level.
+unfoldable pub l1 : (paragraph_level previous : ℕ) → List BidiClass → (levels : List ℕ) → List ℕ
+l1 _ _ [] levels = levels
+l1 _ _ (_ ∷ _) [] = []
+l1 para previous (t ∷ types) (level ∷ levels) =
+    let new = cond (is_break t || (is_blank t && ends_blank types)) para (cond (is_removed t) previous level) in
+    new ∷ l1 para new types levels
+
+-- The part of a list from one place up to another.
+abbrev pub part : {A : Type 0} → (start end : ℕ) → List A → List A
+part start end list = drop start (take end list)
+
+unfoldable pub line_levels : (paragraph_level start end : ℕ) → List BidiClass → (levels : List ℕ) → List ℕ
+line_levels para start end types levels =
+    take start levels ++ (l1 para para (part start end types) (part start end levels) ++ drop end levels)
+
+-- L2, for a list of anything that has a level.
+mod _ {A : Type 0} (level : A → ℕ) where
+  abbrev pub highest : List A → ℕ
+  highest [] = 0
+  highest (a ∷ rest) = higher (level a) (highest rest)
+
+  abbrev pub lowest_odd : List A → Option ℕ
+  lowest_odd [] = none
+  lowest_odd (a ∷ rest) =
+      cond (is_odd (level a)) (some (elim (lowest_odd rest) [
+        some low ↦ cond (ltb low (level a)) low (level a)
+      | none ↦ level a
+      ])) (lowest_odd rest)
+
+  -- Reverses each contiguous sequence of things at this level or higher. `held` is the sequence so far, reversed.
+  unfoldable pub reverse_from : (at_least : ℕ) → (held : List A) → List A → List A
+  reverse_from _ held [] = held
+  reverse_from at_least held (a ∷ rest) =
+      cond (leb at_least (level a)) (reverse_from at_least (a ∷ held) rest)
+        (held ++ a ∷ reverse_from at_least [] rest)
+
+  -- One pass for each of `count` levels, from `high` downward.
+  unfoldable pub reverse_levels : (count high : ℕ) → List A → List A
+  reverse_levels zero _ list = list
+  reverse_levels (suc count) high list = reverse_levels count (high - 1) (reverse_from high [] list)
+
+  unfoldable pub l2 : List A → List A
+  l2 list =
+      elim (lowest_odd list) [ none ↦ list | some low ↦ reverse_levels (suc (highest list) - low) (highest list) list ]
+
+-- The places of a line in visual order.
+unfoldable pub visual_order : (levels : List ℕ) → List ℕ
+visual_order levels = l2 (λ place. get_or levels place 0) (count_from 0 (length levels))
+
+-- The runs of a line that have one level: where each starts and ends, and the level.
+abbrev pub longer : (place level : ℕ) → List (ℕ × ℕ × ℕ) → List (ℕ × ℕ × ℕ)
+longer place level [] = [ (place, suc place, level) ]
+longer place level (run ∷ runs) =
+    cond (eqb level run.2) ((place, run.1, level) ∷ runs) ((place, suc place, level) ∷ run ∷ runs)
+
+unfoldable pub runs_from : (place : ℕ) → (levels : List ℕ) → List (ℕ × ℕ × ℕ)
+runs_from _ [] = []
+runs_from place (level ∷ levels) = longer place level (runs_from (suc place) levels)
+
+abbrev pub ends : List (Range ℕ) → List (ℕ × ℕ)
+ends = map λ range. (range.start, range.end)
+
+abbrev pub bounds : ℕ × ℕ × ℕ → ℕ × ℕ
+bounds run = (run.0, run.1)
+
+unfoldable pub visual_runs : (start : ℕ) → (levels : List ℕ) → List (ℕ × ℕ)
+visual_runs start levels = map bounds (l2 (λ run. run.2) (runs_from start levels))
+
+-- The characters of a line in visual order, where each comes with its level.
+unfoldable pub reordered : List (ℕ × ℕ) → List ℕ
+reordered line = map (λ it. it.0) (l2 (λ it. it.1) line)
+
+-- The first value of each character's bytes.
+abbrev pub at_characters : {A : Type 0} → (text : List ℕ) → List A → List A
+at_characters [] _ = []
+at_characters (_ ∷ _) [] = []
+at_characters (c ∷ text) (a ∷ values) = a ∷ at_characters text (drop (width c) (a ∷ values))
+
+abbrev pub paired : List ℕ → List ℕ → List (ℕ × ℕ)
+paired [] _ = []
+paired (_ ∷ _) [] = []
+paired (c ∷ text) (level ∷ levels) = (c, level) ∷ paired text levels
+
+-- The bytes of a line in display order.
+unfoldable pub reordered_line :
+    (paragraph_level start end : ℕ) → (bytes : List ℕ) → List BidiClass → (levels : List ℕ) → List ℕ
+reordered_line para start end bytes types levels =
+    let text = characters_of (part start end bytes) in
+    encode_all
+      (reordered (paired text (at_characters text (l1 para para (part start end types) (part start end levels)))))

@@ -1,0 +1,216 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Embedding levels (BD2): numbers from 0 to 126. An even one is for left to right, and an odd one for right to left.
+
+use std::marker::Model;
+
+use crate::class::BidiClass;
+
+/// The highest level that explicit formatting can give.
+pub const MAX_EXPLICIT_DEPTH: u8 = 125;
+/// The highest level that a character can have in the end.
+pub const MAX_IMPLICIT_DEPTH: u8 = 126;
+
+pub const LTR_LEVEL: Level = Level { number: 0 };
+pub const RTL_LEVEL: Level = Level { number: 1 };
+
+/// An embedding level. In a contract, it is its number.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Level {
+    number: u8,
+    ghost valid: { number ≤ 126 },
+}
+
+impl Model for Level {
+    ghost Value = { ℕ };
+    ghost Level = { λ number. number };
+}
+
+/// Why there is no such level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    OutOfRangeNumber,
+}
+
+impl Level {
+    /// The level with this number, for callers that know it to be at most 126.
+    #[inline(always)]
+    pub(crate) fn from_number(number: u8) -> Level
+        requires { number ≤ 126 }
+        ensures { result ≡ number }
+    {
+        Level { number }
+    }
+
+    /// Level 0.
+    #[inline]
+    pub fn ltr() -> Level
+        ensures { result ≡ 0 }
+    {
+        Level { number: 0 }
+    }
+
+    /// Level 1.
+    #[inline]
+    pub fn rtl() -> Level
+        ensures { result ≡ 1 }
+    {
+        Level { number: 1 }
+    }
+
+    pub fn max_implicit_depth() -> u8
+        ensures { result ≡ 126 }
+    {
+        MAX_IMPLICIT_DEPTH
+    }
+
+    pub fn max_explicit_depth() -> u8
+        ensures { result ≡ 125 }
+    {
+        MAX_EXPLICIT_DEPTH
+    }
+
+    /// The level with this number, if it is at most 126.
+    #[inline]
+    pub fn new(number: u8) -> Result<Level, Error>
+        ensures { result ≡ cond (leb number 126) (Ok number) (Err types.OutOfRangeNumber) }
+    {
+        if number <= MAX_IMPLICIT_DEPTH { Ok(Level { number }) } else { Err(Error::OutOfRangeNumber) }
+    }
+
+    /// The level with this number, if it is at most 125.
+    #[inline]
+    pub fn new_explicit(number: u8) -> Result<Level, Error>
+        ensures { result ≡ cond (leb number 125) (Ok number) (Err types.OutOfRangeNumber) }
+    {
+        if number <= MAX_EXPLICIT_DEPTH { Ok(Level { number }) } else { Err(Error::OutOfRangeNumber) }
+    }
+
+    #[inline]
+    pub fn number(&self) -> u8
+        ensures { result ≡ self.now }
+        ensures valid { self.now ≤ 126 }
+    {
+        self.number
+    }
+
+    #[inline]
+    pub fn is_ltr(&self) -> bool
+        ensures { result ≡ eqb (self.now % 2) 0 }
+    {
+        self.number % 2 == 0
+    }
+
+    #[inline]
+    pub fn is_rtl(&self) -> bool
+        ensures { result ≡ specs.is_odd self.now }
+    {
+        self.number % 2 == 1
+    }
+
+    /// Adds to the level, if the sum is at most 126. Otherwise the level stays as it is.
+    #[inline]
+    pub fn raise(&mut self, amount: u8) -> Result<(), Error>
+        ensures { result ≡ cond (leb (self.old + amount) 126) (Ok tt) (Err types.OutOfRangeNumber) }
+        ensures changed { self.new ≡ cond (leb (self.old + amount) 126) (self.old + amount) self.old }
+    {
+        if amount <= MAX_IMPLICIT_DEPTH - self.number {
+            *self = Level { number: self.number + amount };
+            Ok(())
+        } else {
+            Err(Error::OutOfRangeNumber)
+        }
+    }
+
+    /// Adds to the level, if the sum is at most 125. Otherwise the level stays as it is.
+    #[inline]
+    pub fn raise_explicit(&mut self, amount: u8) -> Result<(), Error>
+        ensures { result ≡ cond (leb (self.old + amount) 125) (Ok tt) (Err types.OutOfRangeNumber) }
+        ensures changed { self.new ≡ cond (leb (self.old + amount) 125) (self.old + amount) self.old }
+    {
+        if self.number <= MAX_EXPLICIT_DEPTH && amount <= MAX_EXPLICIT_DEPTH - self.number {
+            *self = Level { number: self.number + amount };
+            Ok(())
+        } else {
+            Err(Error::OutOfRangeNumber)
+        }
+    }
+
+    /// Takes from the level, if it is at least that much. Otherwise the level stays as it is.
+    #[inline]
+    pub fn lower(&mut self, amount: u8) -> Result<(), Error>
+        ensures { result ≡ cond (leb amount self.old) (Ok tt) (Err types.OutOfRangeNumber) }
+        ensures changed { self.new ≡ cond (leb amount self.old) (self.old - amount) self.old }
+    {
+        if amount <= self.number {
+            *self = Level { number: self.number - amount };
+            Ok(())
+        } else {
+            Err(Error::OutOfRangeNumber)
+        }
+    }
+
+    /// The least even level greater than this, if it is at most 125.
+    #[inline]
+    pub fn new_explicit_next_ltr(&self) -> Result<Level, Error>
+        ensures {
+            result ≡ cond (leb (specs.next_level false self.now) 125) (Ok (specs.next_level false self.now)) (Err types.OutOfRangeNumber)
+        }
+    {
+        Level::new_explicit(self.number + 2 - self.number % 2)
+    }
+
+    /// The least odd level greater than this, if it is at most 125.
+    #[inline]
+    pub fn new_explicit_next_rtl(&self) -> Result<Level, Error>
+        ensures {
+            result ≡ cond (leb (specs.next_level true self.now) 125) (Ok (specs.next_level true self.now)) (Err types.OutOfRangeNumber)
+        }
+    {
+        Level::new_explicit(self.number + 1 + self.number % 2)
+    }
+
+    /// The least odd level that isn't less than this, if it is at most 126.
+    #[inline]
+    pub fn new_lowest_ge_rtl(&self) -> Result<Level, Error>
+        ensures {
+            result ≡ cond (leb (self.now + 1 - self.now % 2) 126) (Ok (self.now + 1 - self.now % 2)) (Err types.OutOfRangeNumber)
+        }
+    {
+        Level::new(self.number + 1 - self.number % 2)
+    }
+
+    /// The direction of the level: `L` or `R`.
+    #[inline]
+    pub fn bidi_class(&self) -> BidiClass
+        ensures { result ≡ specs.direction_of self.now }
+    {
+        if self.number % 2 == 0 { BidiClass::L } else { BidiClass::R }
+    }
+
+    /// The levels with these numbers, none of which may be more than 126.
+    pub fn vec(numbers: &[u8]) -> Vec<Level>
+        requires { specs.AtMost 126 numbers.now }
+        ensures { result ≡ numbers.now }
+    {
+        let mut levels = Vec::with_capacity(numbers.len());
+        for &number in numbers {
+            levels.push(Level { number });
+        }
+        levels
+    }
+}
+
+/// Whether there is an odd level.
+#[inline]
+pub fn has_rtl(levels: &[Level]) -> bool
+    ensures { result ≡ specs.any_odd levels.now }
+{
+    for level in levels {
+        if level.is_rtl() {
+            return true;
+        }
+    }
+    false
+}

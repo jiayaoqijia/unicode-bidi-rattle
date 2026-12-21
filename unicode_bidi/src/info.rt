@@ -1,0 +1,529 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What the algorithm says of a text, with the types and methods of the Rust crate.
+//!
+//! All places are counted in bytes, and the vectors have one entry for each byte of the text.
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use crate::class::{BidiClass, Direction, is_l, is_separator};
+use crate::level::{Level, has_rtl};
+use crate::line;
+use crate::paragraph::{first_strong, level_by, resolve_isolates};
+use crate::resolve::levels_of;
+use crate::text::{decode, spread_levels, spread_types, types_of};
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Str use IsRange };
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+ghost { from Rattle.std.specs use contents };
+ghost { from Rattle.unicode_bidi.specs.Laws use RangesIn, all_levels, first_end, found_in, resolved };
+ghost { from native.List use get_elem? };
+ghost { from std.List use Perm };
+
+/// A piece of a line whose characters have one level.
+pub type LevelRun = Range<usize>;
+
+/// Where a paragraph is in the text, and its level.
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct ParagraphInfo {
+    pub range: Range<usize>,
+    pub level: Level,
+}
+
+impl ParagraphInfo {
+    /// How many bytes the paragraph has.
+    pub fn len(&self) -> usize
+        requires { self.now.range.start ≤ self.now.range.end }
+        ensures { result ≡ self.now.range.end - self.now.range.start }
+    {
+        self.range.end - self.range.start
+    }
+}
+
+/// The paragraphs of a text, and the class of each character. An FSI has the class LRI or RLI if P2 finds a character to
+/// go by (X5c), and otherwise FSI.
+#[derive(Drop)]
+pub struct InitialInfo<'text> {
+    pub text: &'text str,
+    pub original_classes: Vec<BidiClass>,
+    pub paragraphs: Vec<ParagraphInfo>,
+}
+
+/// The paragraphs of a text, the class of each character, and the level of each character.
+#[derive(Drop)]
+pub struct BidiInfo<'text> {
+    pub text: &'text str,
+    pub original_classes: Vec<BidiClass>,
+    pub levels: Vec<Level>,
+    pub paragraphs: Vec<ParagraphInfo>,
+}
+
+/// The same for a text that is taken as one paragraph, whatever separators it has.
+#[derive(Drop)]
+pub struct ParagraphBidiInfo<'text> {
+    pub text: &'text str,
+    pub original_classes: Vec<BidiClass>,
+    pub levels: Vec<Level>,
+    pub paragraph_level: Level,
+    pub is_pure_ltr: bool,
+}
+
+/// How many bytes these characters take.
+fn byte_length(chars: &[char]) -> usize
+    requires { length (encode_all chars.now) < 2 ^ 64 }
+    ensures { result ≡ length (encode_all chars.now) }
+{
+    let mut len = 0;
+    for &c in chars {
+        len += c.len_utf8();
+    }
+    len
+}
+
+/// The end of the paragraph that starts at `from` (P1).
+fn paragraph_end(types: &[BidiClass], from: usize) -> usize
+    requires { from ≤ length types.now }
+    ensures { result ≡ from + first_end (drop from types.now) }
+    ensures within { result ≤ length types.now }
+{
+    let mut i = from;
+    while i < types.len() {
+        if is_separator(types[i]) {
+            return i + 1;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// P2 and P3, or the level that the caller gives (HL1).
+fn paragraph_level(given: Option<Level>, types: &[BidiClass]) -> u8
+    requires { (level : ℕ) → given ≡ Some level → level ≤ 125 }
+    ensures { result ≡ specs.paragraph_level given types.now }
+    ensures low { result ≤ 125 }
+{
+    match given {
+        Some(level) => level.number(),
+        None => level_by(first_strong(types)),
+    }
+}
+
+/// Finds the paragraphs, and changes the types of each by X5c. If asked for them, this adds the level of each character.
+fn resolve_paragraphs(
+    chars: &[char],
+    types: &mut [BidiClass],
+    given: Option<Level>,
+    with_levels: bool,
+    levels: &mut Vec<u8>,
+) -> Vec<ParagraphInfo>
+    requires types { types.old ≡ specs.types_of chars.now }
+    requires given { (level : ℕ) → given ≡ Some level → level ≤ 125 }
+    requires short { length (encode_all chars.now) < 2 ^ 64 }
+    ensures types { types.new ≡ resolved (specs.paragraphs chars.now) }
+    ensures paragraphs { specs.infos result ≡ specs.paragraph_infos given 0 (specs.paragraphs chars.now) }
+    ensures levels {
+        with_levels ≡ true → levels.new ≡ levels.old ++ all_levels given (specs.paragraphs chars.now)
+    }
+    ensures bounded { specs.AtMost 126 levels.old → specs.AtMost 126 levels.new }
+{
+    let mut paragraphs = Vec::new();
+    let mut from = 0;
+    let mut start = 0;
+    while from < chars.len() {
+        let to = paragraph_end(types, from);
+        let level = paragraph_level(given, &types[from..to]);
+        resolve_isolates(&mut types[from..to]);
+        if with_levels {
+            levels_of(&chars[from..to], &types[from..to], level, levels);
+        }
+        let end = start + byte_length(&chars[from..to]);
+        paragraphs.push(ParagraphInfo { range: start..end, level: Level::from_number(level) });
+        from = to;
+        start = end;
+    }
+    paragraphs
+}
+
+impl<'text> InitialInfo<'text> {
+    /// If there is a `default_para_level`, it is the level of every paragraph, and P2 and P3 aren't applied.
+    pub fn new(text: &'text str, default_para_level: Option<Level>) -> InitialInfo<'text>
+        requires given { (level : ℕ) → default_para_level ≡ Some level → level ≤ 125 }
+        ensures text { result.text ≡ text }
+        ensures classes { result.original_classes ≡ specs.original_classes (specs.paragraphs (characters_of text.now)) }
+        ensures paragraphs {
+            specs.infos result.paragraphs
+              ≡ specs.paragraph_infos default_para_level 0 (specs.paragraphs (characters_of text.now))
+        }
+        ensures ranges { RangesIn text.now result.paragraphs }
+        ensures size { length result.original_classes ≡ length text.now }
+    {
+        let chars = decode(text);
+        let mut types = types_of(&chars);
+        let paragraphs = resolve_paragraphs(&chars, &mut types, default_para_level, false, &mut Vec::new());
+        InitialInfo { text, original_classes: spread_types(&chars, &types), paragraphs }
+    }
+}
+
+impl<'text> BidiInfo<'text> {
+    /// If there is a `default_para_level`, it is the level of every paragraph, and P2 and P3 aren't applied.
+    pub fn new(text: &'text str, default_para_level: Option<Level>) -> BidiInfo<'text>
+        requires given { (level : ℕ) → default_para_level ≡ Some level → level ≤ 125 }
+        ensures text { result.text ≡ text }
+        ensures classes { result.original_classes ≡ specs.original_classes (specs.paragraphs (characters_of text.now)) }
+        ensures levels { result.levels ≡ specs.levels default_para_level (specs.paragraphs (characters_of text.now)) }
+        ensures paragraphs {
+            specs.infos result.paragraphs
+              ≡ specs.paragraph_infos default_para_level 0 (specs.paragraphs (characters_of text.now))
+        }
+        ensures ranges { RangesIn text.now result.paragraphs }
+        ensures sizes {
+            (length result.original_classes ≡ length text.now) × (length result.levels ≡ length text.now)
+        }
+    {
+        let chars = decode(text);
+        let mut types = types_of(&chars);
+        let mut levels = Vec::with_capacity(chars.len());
+        let paragraphs = resolve_paragraphs(&chars, &mut types, default_para_level, true, &mut levels);
+        BidiInfo {
+            text,
+            original_classes: spread_types(&chars, &types),
+            levels: spread_levels(&chars, &levels),
+            paragraphs,
+        }
+    }
+
+    /// L1 for a line: the levels of the whole text, where those of the line are reset as the rule says.
+    pub fn reordered_levels(&self, para: &ParagraphInfo, line: Range<usize>) -> Vec<Level>
+        requires same { length self.now.original_classes ≡ length self.now.levels }
+        requires line { (line.start ≤ line.end) × (line.end ≤ length self.now.levels) }
+        ensures { result ≡ specs.line_levels para.now.level line.start line.end self.now.original_classes self.now.levels }
+    {
+        line_levels(&self.original_classes, &self.levels, para.level, line)
+    }
+
+    /// The same with one level for each character.
+    pub fn reordered_levels_per_char(&self, para: &ParagraphInfo, line: Range<usize>) -> Vec<Level>
+        requires same { length self.now.original_classes ≡ length self.now.levels }
+        requires line { (line.start ≤ line.end) × (line.end ≤ length self.now.levels) }
+        requires text { length self.now.text.now ≡ length self.now.levels }
+        ensures {
+            result
+              ≡ specs.at_characters (characters_of self.now.text.now)
+                  (specs.line_levels para.now.level line.start line.end self.now.original_classes self.now.levels)
+        }
+    {
+        line::per_char(self.text, &self.reordered_levels(para, line))
+    }
+
+    /// L1 and L2: the text of a line in display order.
+    pub fn reorder_line(&self, para: &ParagraphInfo, line: Range<usize>) -> Cow<'text, str>
+        requires sizes {
+            (length self.now.original_classes ≡ length self.now.text.now) × (length self.now.levels ≡ length self.now.text.now)
+        }
+        requires line { IsRange self.now.text.now line.start line.end }
+        ensures {
+            contents result
+              ≡ specs.reordered_line para.now.level line.start line.end self.now.text.now self.now.original_classes
+                  self.now.levels
+        }
+        ensures permutes {
+            (shown : List ℕ) × (contents result ≡ encode_all shown)
+            × Perm (characters_of (specs.part line.start line.end self.now.text.now)) shown
+        }
+    {
+        line_text(self.text, &self.original_classes, &self.levels, para.level, line)
+    }
+
+    /// L2: the places of these levels in visual order.
+    pub fn reorder_visual(levels: &[Level]) -> Vec<usize>
+        ensures { result ≡ specs.visual_order levels.now }
+        ensures permutes { Perm (specs.count_from 0 (length levels.now)) result }
+    {
+        line::reorder_visual(levels)
+    }
+
+    /// The levels after L1, and the level runs of the line in visual order (L2).
+    pub fn visual_runs(&self, para: &ParagraphInfo, line: Range<usize>) -> (Vec<Level>, Vec<LevelRun>)
+        requires same { length self.now.original_classes ≡ length self.now.levels }
+        requires line { (line.start ≤ line.end) × (line.end ≤ length self.now.levels) }
+        ensures levels { result.0 ≡ specs.line_levels para.now.level line.start line.end self.now.original_classes self.now.levels }
+        ensures runs { specs.ends result.1 ≡ specs.visual_runs line.start (specs.part line.start line.end result.0) }
+    {
+        let (start, end) = (line.start, line.end);
+        let levels = self.reordered_levels(para, line);
+        let runs = line::visual_runs(&levels, start, end);
+        (levels, runs)
+    }
+
+    /// Whether some level is odd.
+    pub fn has_rtl(&self) -> bool
+        ensures { result ≡ specs.any_odd self.now.levels }
+    {
+        has_rtl(&self.levels)
+    }
+}
+
+fn line_levels(classes: &[BidiClass], levels: &[Level], para: Level, line: Range<usize>) -> Vec<Level>
+    requires same { length classes.now ≡ length levels.now }
+    requires line { (line.start ≤ line.end) × (line.end ≤ length levels.now) }
+    ensures { result ≡ specs.line_levels para line.start line.end classes.now levels.now }
+{
+    let mut out = Vec::with_capacity(levels.len());
+    out.extend_from_slice(levels);
+    line::reset_levels(&classes[line.start..line.end], &mut out[line.start..line.end], para);
+    out
+}
+
+fn line_text<'text>(
+    text: &'text str,
+    classes: &[BidiClass],
+    levels: &[Level],
+    para: Level,
+    line: Range<usize>,
+) -> Cow<'text, str>
+    requires sizes { (length classes.now ≡ length text.now) × (length levels.now ≡ length text.now) }
+    requires line { IsRange text.now line.start line.end }
+    ensures { contents result ≡ specs.reordered_line para line.start line.end text.now classes.now levels.now }
+    ensures permutes {
+        (shown : List ℕ) × (contents result ≡ encode_all shown)
+        × Perm (characters_of (specs.part line.start line.end text.now)) shown
+    }
+{
+    let (start, end) = (line.start, line.end);
+    // L1 only gives the level of the paragraph, or that of a character before. So it makes no odd level here.
+    if para.is_ltr() && !has_rtl(&levels[start..end]) {
+        let part = &text[start..end];
+        // The proof uses that `part` is a text, which the contract of `as_bytes` says.
+        let _ = part.as_bytes();
+        return Cow::Borrowed(part);
+    }
+    line::reorder_line(text, &line_levels(classes, levels, para, line), start, end)
+}
+
+impl<'text> ParagraphBidiInfo<'text> {
+    /// If there is a `default_para_level`, it is the level of the paragraph, and P2 and P3 aren't applied.
+    pub fn new(text: &'text str, default_para_level: Option<Level>) -> ParagraphBidiInfo<'text>
+        requires given { (level : ℕ) → default_para_level ≡ Some level → level ≤ 125 }
+        ensures text { result.text ≡ text }
+        ensures classes {
+            let chars = characters_of text.now in
+            result.original_classes ≡ specs.spread chars (specs.resolve_isolates (specs.types_of chars))
+        }
+        ensures levels {
+            let chars = characters_of text.now in
+            result.levels ≡ specs.spread chars (specs.levels_of result.paragraph_level chars)
+        }
+        ensures paragraph_level {
+            result.paragraph_level ≡ specs.paragraph_level default_para_level (specs.types_of (characters_of text.now))
+        }
+        ensures is_pure_ltr { result.is_pure_ltr ≡ specs.is_pure_ltr (specs.types_of (characters_of text.now)) }
+        ensures sizes {
+            (length result.original_classes ≡ length text.now) × (length result.levels ≡ length text.now)
+        }
+    {
+        let chars = decode(text);
+        let mut types = types_of(&chars);
+        let is_pure_ltr = is_pure_ltr(&types);
+        let level = paragraph_level(default_para_level, &types);
+        resolve_isolates(&mut types);
+        let mut levels = Vec::with_capacity(chars.len());
+        levels_of(&chars, &types, level, &mut levels);
+        ParagraphBidiInfo {
+            text,
+            original_classes: spread_types(&chars, &types),
+            levels: spread_levels(&chars, &levels),
+            paragraph_level: Level::from_number(level),
+            is_pure_ltr,
+        }
+    }
+
+    /// L1 for a line: the levels of the whole text, where those of the line are reset as the rule says.
+    pub fn reordered_levels(&self, line: Range<usize>) -> Vec<Level>
+        requires same { length self.now.original_classes ≡ length self.now.levels }
+        requires line { (line.start ≤ line.end) × (line.end ≤ length self.now.levels) }
+        ensures { result ≡ specs.line_levels self.now.paragraph_level line.start line.end self.now.original_classes self.now.levels }
+    {
+        line_levels(&self.original_classes, &self.levels, self.paragraph_level, line)
+    }
+
+    /// The same with one level for each character.
+    pub fn reordered_levels_per_char(&self, line: Range<usize>) -> Vec<Level>
+        requires same { length self.now.original_classes ≡ length self.now.levels }
+        requires line { (line.start ≤ line.end) × (line.end ≤ length self.now.levels) }
+        requires text { length self.now.text.now ≡ length self.now.levels }
+        ensures {
+            result
+              ≡ specs.at_characters (characters_of self.now.text.now)
+                  (specs.line_levels self.now.paragraph_level line.start line.end self.now.original_classes self.now.levels)
+        }
+    {
+        line::per_char(self.text, &self.reordered_levels(line))
+    }
+
+    /// L1 and L2: the text of a line in display order.
+    pub fn reorder_line(&self, line: Range<usize>) -> Cow<'text, str>
+        requires sizes {
+            (length self.now.original_classes ≡ length self.now.text.now) × (length self.now.levels ≡ length self.now.text.now)
+        }
+        requires line { IsRange self.now.text.now line.start line.end }
+        ensures {
+            contents result
+              ≡ specs.reordered_line self.now.paragraph_level line.start line.end self.now.text.now self.now.original_classes
+                  self.now.levels
+        }
+        ensures permutes {
+            (shown : List ℕ) × (contents result ≡ encode_all shown)
+            × Perm (characters_of (specs.part line.start line.end self.now.text.now)) shown
+        }
+    {
+        line_text(self.text, &self.original_classes, &self.levels, self.paragraph_level, line)
+    }
+
+    /// L2: the places of these levels in visual order.
+    pub fn reorder_visual(levels: &[Level]) -> Vec<usize>
+        ensures { result ≡ specs.visual_order levels.now }
+        ensures permutes { Perm (specs.count_from 0 (length levels.now)) result }
+    {
+        line::reorder_visual(levels)
+    }
+
+    /// The levels after L1, and the level runs of the line in visual order (L2).
+    pub fn visual_runs(&self, line: Range<usize>) -> (Vec<Level>, Vec<LevelRun>)
+        requires same { length self.now.original_classes ≡ length self.now.levels }
+        requires line { (line.start ≤ line.end) × (line.end ≤ length self.now.levels) }
+        ensures levels { result.0 ≡ specs.line_levels self.now.paragraph_level line.start line.end self.now.original_classes self.now.levels }
+        ensures runs { specs.ends result.1 ≡ specs.visual_runs line.start (specs.part line.start line.end result.0) }
+    {
+        let (start, end) = (line.start, line.end);
+        let levels = self.reordered_levels(line);
+        let runs = line::visual_runs(&levels, start, end);
+        (levels, runs)
+    }
+
+    /// Whether some level is odd.
+    pub fn has_rtl(&self) -> bool
+        ensures { result ≡ specs.any_odd self.now.levels }
+    {
+        has_rtl(&self.levels)
+    }
+
+    /// Whether the levels are even, odd or both.
+    pub fn direction(&self) -> Direction
+        ensures { result ≡ specs.direction_by self.now.levels }
+    {
+        direction_by(&self.levels)
+    }
+}
+
+/// Whether there is no character of type R, AL or AN, and no embedding, override or isolate.
+fn is_pure_ltr(types: &[BidiClass]) -> bool
+    ensures { result ≡ specs.is_pure_ltr types.now }
+{
+    use BidiClass::*;
+    for &t in types {
+        if matches!(t, R | AL | AN | LRE | RLE | LRO | RLO | LRI | RLI | FSI) {
+            return false;
+        }
+    }
+    true
+}
+
+fn direction_by(levels: &[Level]) -> Direction
+    ensures { result ≡ specs.direction_by levels.now }
+{
+    let mut ltr = false;
+    let mut rtl = false;
+    for level in levels {
+        if level.is_rtl() {
+            rtl = true;
+        } else {
+            ltr = true;
+        }
+        if ltr && rtl {
+            return Direction::Mixed;
+        }
+    }
+    if ltr { Direction::Ltr } else { Direction::Rtl }
+}
+
+/// A paragraph with what is known of its text.
+#[derive(Clone, Copy)]
+pub struct Paragraph<'a, 'text> {
+    pub info: &'a BidiInfo<'text>,
+    pub para: &'a ParagraphInfo,
+}
+
+impl<'a, 'text> Paragraph<'a, 'text> {
+    pub fn new(info: &'a BidiInfo<'text>, para: &'a ParagraphInfo) -> Paragraph<'a, 'text>
+        ensures { (result.info ≡ info) × (result.para ≡ para) }
+    {
+        Paragraph { info, para }
+    }
+
+    /// Whether the levels of the paragraph are even, odd or both.
+    pub fn direction(&self) -> Direction
+        requires {
+            let range = self.now.para.now.range in
+            (range.start ≤ range.end) × (range.end ≤ length self.now.info.now.levels)
+        }
+        ensures {
+            let range = self.now.para.now.range in
+            result ≡ specs.direction_by (specs.part range.start range.end self.now.info.now.levels)
+        }
+    {
+        direction_by(&self.info.levels[self.para.range.start..self.para.range.end])
+    }
+
+    /// The level at this byte of the paragraph.
+    pub fn level_at(&self, pos: usize) -> Level
+        requires { self.now.para.now.range.start + pos < length self.now.info.now.levels }
+        ensures { get_elem? self.now.info.now.levels (self.now.para.now.range.start + pos) ≡ Some result }
+    {
+        self.info.levels[self.para.range.start + pos]
+    }
+}
+
+/// The direction of the first paragraph by P2, or `Mixed` if P2 finds nothing.
+pub fn get_base_direction(text: &str) -> Direction
+    ensures {
+        let first = specs.first_paragraph (specs.paragraphs (characters_of text.now)) in
+        result ≡ specs.base_direction (specs.first_strong 0 (specs.types_of first))
+    }
+{
+    base_direction(text, false)
+}
+
+/// The direction of the first paragraph in which P2 finds something, or `Mixed` if there is none.
+pub fn get_base_direction_full(text: &str) -> Direction
+    ensures { result ≡ specs.base_direction (specs.first_found (specs.paragraphs (characters_of text.now))) }
+{
+    base_direction(text, true)
+}
+
+fn base_direction(text: &str, full: bool) -> Direction
+    ensures { result ≡ specs.base_direction (found_in full 0 (specs.types_of (characters_of text.now))) }
+{
+    use crate::class::{bidi_class, is_initiator, is_pdi, is_strong};
+    let mut depth: usize = 0;
+    for c in text.chars() {
+        let t = bidi_class(c);
+        if is_separator(t) {
+            if !full {
+                return Direction::Mixed;
+            }
+            depth = 0;
+        } else if is_initiator(t) {
+            depth += 1;
+        } else if is_pdi(t) {
+            if depth > 0 {
+                depth -= 1;
+            }
+        } else if depth == 0 && is_strong(t) {
+            return if is_l(t) { Direction::Ltr } else { Direction::Rtl };
+        }
+    }
+    Direction::Mixed
+}

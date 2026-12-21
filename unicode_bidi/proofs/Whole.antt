@@ -1,0 +1,436 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text and its paragraphs.
+mod Whole where
+
+use Rattle.unicode_bidi.specs as specs
+use Rattle.unicode_bidi.types as types
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange
+from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from Prim.Native.Nat use ◌/◌
+from Rattle.unicode_bidi.specs.Laws use RangesIn, all_levels, first_end, found_in, resolved
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use B, class-BidiClass as BidiClass, info-ParagraphInfo as ParagraphInfo
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- P1
+
+pub part_is : {A : Type 0} (from n : ℕ) (list : List A) → specs.part from (from + n) list ≡ take n (drop from list)
+part_is zero n list = ap (λ it. take it list) {x = 0 + n} {y = n} omega
+part_is (suc from) n [] = ap (drop (suc from)) (take_of_length-le [] omega) ∙ sym (take_of_length-le [] omega)
+part_is (suc from) n (a ∷ list) =
+    ap (λ it. drop (suc from) (take it (a ∷ list))) {x = suc from + n} {y = suc (from + n)} omega ∙ part_is from n list
+
+pub types_take : (n : ℕ) (text : List ℕ) → take n (specs.types_of text) ≡ specs.types_of (take n text)
+types_take zero _ = refl
+types_take (suc _) [] = refl
+types_take (suc n) (c ∷ text) = ap (λ it. specs.class_of c ∷ it) (types_take n text)
+
+pub types_drop : (n : ℕ) (text : List ℕ) → drop n (specs.types_of text) ≡ specs.types_of (drop n text)
+types_drop zero _ = refl
+types_drop (suc _) [] = refl
+types_drop (suc n) (_ ∷ text) = types_drop n text
+
+pub end_sep : (t : BidiClass) (rest : List BidiClass) → specs.is_separator t ≡ true → first_end (t ∷ rest) ≡ 1
+end_sep t rest is = ap (λ it. cond it 1 (suc (first_end rest))) is
+
+pub end_more : (t : BidiClass) (rest : List BidiClass) → specs.is_separator t ≡ false → first_end (t ∷ rest) ≡ suc (first_end rest)
+end_more t rest is = ap (λ it. cond it 1 (suc (first_end rest))) is
+
+pub end_positive : (types : List BidiClass) → 0 < length types → 0 < first_end types
+end_positive [] some_left = absurd (omega only some_left)
+end_positive (t ∷ rest) _ =
+    split (specs.is_separator t) (λ is. omega only (end_sep t rest is)) (λ is. omega only (end_more t rest is))
+
+pub end_within : (types : List BidiClass) → first_end types ≤ length types
+end_within [] = omega
+end_within (t ∷ rest) =
+    split (specs.is_separator t) (λ is. omega only (end_sep t rest is)) (λ is. omega only (end_more t rest is, end_within rest))
+
+paragraphs_sep : (c : ℕ) (text : List ℕ) → specs.is_separator (specs.class_of c) ≡ true
+    → specs.paragraphs (c ∷ text) ≡ [ c ] ∷ specs.paragraphs text
+unfolding specs.paragraphs
+paragraphs_sep c text is = ap (λ it. cond it ([ c ] ∷ specs.paragraphs text) (specs.begin_with c (specs.paragraphs text))) is
+
+paragraphs_more : (c : ℕ) (text : List ℕ) → specs.is_separator (specs.class_of c) ≡ false
+    → specs.paragraphs (c ∷ text) ≡ specs.begin_with c (specs.paragraphs text)
+unfolding specs.paragraphs
+paragraphs_more c text is = ap (λ it. cond it ([ c ] ∷ specs.paragraphs text) (specs.begin_with c (specs.paragraphs text))) is
+
+pub paragraphs_none : specs.paragraphs [] ≡ []
+unfolding specs.paragraphs
+paragraphs_none = refl
+
+pub paragraphs_step : (text : List ℕ) → 0 < length text
+    → (let n = first_end (specs.types_of text) in specs.paragraphs text ≡ take n text ∷ specs.paragraphs (drop n text))
+paragraphs_step [] some_left = absurd (omega only some_left)
+paragraphs_step (c ∷ text) _ =
+    let whole = c ∷ text in
+    let Goal = λ (n : ℕ). specs.paragraphs whole ≡ take n whole ∷ specs.paragraphs (drop n whole) in
+    split (specs.is_separator (specs.class_of c))
+      (λ is. subst Goal (sym (end_sep (specs.class_of c) (specs.types_of text) is)) (paragraphs_sep c text is))
+      (λ is. subst Goal (sym (end_more (specs.class_of c) (specs.types_of text) is)) (paragraphs_more c text is ∙ rest_of c text (paragraphs_step text)))
+  where
+    rest_of : (c : ℕ) (text : List ℕ)
+        → (0 < length text → (let n = first_end (specs.types_of text) in specs.paragraphs text ≡ take n text ∷ specs.paragraphs (drop n text)))
+        → (let n = first_end (specs.types_of text) in
+          specs.begin_with c (specs.paragraphs text) ≡ (c ∷ take n text) ∷ specs.paragraphs (drop n text))
+    rest_of c [] _ = ap (specs.begin_with c) paragraphs_none ∙ ap (λ it. [ c ] ∷ it) (sym paragraphs_none)
+    rest_of c (d ∷ text) step = ap (specs.begin_with c) (step omega)
+
+-- ---- The values of a text and those of its paragraphs
+
+pub isolates_length : (types : List BidiClass) → length (specs.resolve_isolates types) ≡ length types
+unfolding specs.resolve_isolates
+isolates_length [] = refl
+isolates_length (_ ∷ types) = omega only (isolates_length types)
+
+removed_length : (previous : ℕ) (text levels : List ℕ) → length (specs.with_removed previous text levels) ≡ length text
+unfolding specs.with_removed
+removed_length _ [] _ = refl
+removed_length previous (c ∷ text) levels =
+    split (specs.is_removed (specs.class_of c))
+      (λ is. ap length (ap (λ it. cond it (previous ∷ specs.with_removed previous text levels) (kept levels)) is)
+        ∙ ap suc (removed_length previous text levels))
+      (λ is. ap length (ap (λ it. cond it (previous ∷ specs.with_removed previous text levels) (kept levels)) is)
+        ∙ others levels (λ level rest. removed_length level text rest))
+  where
+    kept : List ℕ → List ℕ
+    kept levels =
+        elim levels [ [] ↦ previous ∷ specs.with_removed previous text [] | level ∷ rest ↦ level ∷ specs.with_removed level text rest ]
+    others : (levels : List ℕ) → ((level : ℕ) (rest : List ℕ) → length (specs.with_removed level text rest) ≡ length text)
+        → length (kept levels) ≡ suc (length text)
+    others [] shorter = ap suc (shorter previous [])
+    others (level ∷ rest) shorter = ap suc (shorter level rest)
+
+pub levels_length : (para : ℕ) (text : List ℕ) → length (specs.levels_of para text) ≡ length text
+unfolding specs.levels_of
+levels_length para text =
+    removed_length para text
+      (specs.resolve_units para (specs.explicit para (specs.started para) text (specs.resolve_isolates (specs.types_of text))))
+
+abbrev joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (paragraph ∷ rest) = paragraph ++ joined rest
+
+joined_begin : (c : ℕ) (all : List (List ℕ)) → joined (specs.begin_with c all) ≡ c ∷ joined all
+joined_begin _ [] = refl
+joined_begin _ (_ ∷ _) = refl
+
+joined_is : (text : List ℕ) → joined (specs.paragraphs text) ≡ text
+joined_is [] = ap joined paragraphs_none
+joined_is (c ∷ text) =
+    split (specs.is_separator (specs.class_of c))
+      (λ is. ap joined (paragraphs_sep c text is) ∙ ap (λ it. c ∷ it) (joined_is text))
+      (λ is. ap joined (paragraphs_more c text is) ∙ joined_begin c (specs.paragraphs text) ∙ ap (λ it. c ∷ it) (joined_is text))
+
+resolved_long : (all : List (List ℕ)) → length (resolved all) ≡ length (joined all)
+resolved_long [] = refl
+resolved_long (paragraph ∷ rest) =
+    omega only (
+      length-append (specs.resolve_isolates (specs.types_of paragraph)) (resolved rest), length-append paragraph (joined rest),
+      isolates_length (specs.types_of paragraph), length-map paragraph specs.class_of, resolved_long rest)
+
+levels_long : (given : Option ℕ) (all : List (List ℕ)) → length (all_levels given all) ≡ length (joined all)
+levels_long _ [] = refl
+levels_long given (paragraph ∷ rest) =
+    let para = specs.paragraph_level given (specs.types_of paragraph) in
+    omega only (
+      length-append (specs.levels_of para paragraph) (all_levels given rest), length-append paragraph (joined rest),
+      levels_length para paragraph, levels_long given rest)
+
+pub resolved_length : (text : List ℕ) → length (resolved (specs.paragraphs text)) ≡ length text
+resolved_length text = resolved_long (specs.paragraphs text) ∙ ap length (joined_is text)
+
+pub all_levels_length : (given : Option ℕ) (text : List ℕ) → length (all_levels given (specs.paragraphs text)) ≡ length text
+all_levels_length given text = levels_long given (specs.paragraphs text) ∙ ap length (joined_is text)
+
+spread_both : {A : Type 0} (text more : List ℕ) (values others : List A) → length values ≡ length text
+    → specs.spread (text ++ more) (values ++ others) ≡ specs.spread text values ++ specs.spread more others
+unfolding specs.spread
+spread_both [] more [] others _ = refl
+spread_both [] _ (_ ∷ _) _ same = absurd (omega only same)
+spread_both (_ ∷ _) _ [] _ same = absurd (omega only same)
+spread_both (c ∷ text) more (a ∷ values) others same =
+    ap (λ it. replicate (specs.width c) a ++ it) (spread_both text more values others (omega only same))
+    ∙ sym (append_assoc (replicate (specs.width c) a) (specs.spread text values) (specs.spread more others))
+
+pub spread_length : {A : Type 0} (text : List ℕ) (values : List A) → length values ≡ length text
+    → length (specs.spread text values) ≡ length (encode_all text)
+unfolding specs.spread
+spread_length [] _ _ = refl
+spread_length (_ ∷ _) [] same = absurd (omega only same)
+spread_length (c ∷ text) (a ∷ values) same =
+    omega only (
+      length-append (replicate (specs.width c) a) (specs.spread text values), length-append (encode c) (encode_all text),
+      length-replicate (specs.width c) a, spread_length text values (omega only same))
+
+classes_all : (all : List (List ℕ)) → specs.original_classes all ≡ specs.spread (joined all) (resolved all)
+unfolding specs.original_classes specs.spread
+classes_all [] = refl
+classes_all (paragraph ∷ rest) =
+    let here = specs.resolve_isolates (specs.types_of paragraph) in
+    ap (λ it. specs.spread paragraph here ++ it) (classes_all rest)
+    ∙ sym (spread_both paragraph (joined rest) here (resolved rest)
+        (isolates_length (specs.types_of paragraph) ∙ length-map paragraph specs.class_of))
+
+pub classes_are : (text : List ℕ) → specs.original_classes (specs.paragraphs text) ≡ specs.spread text (resolved (specs.paragraphs text))
+classes_are text =
+    classes_all (specs.paragraphs text) ∙ ap (λ it. specs.spread it (resolved (specs.paragraphs text))) (joined_is text)
+
+levels_all : (given : Option ℕ) (all : List (List ℕ)) → specs.levels given all ≡ specs.spread (joined all) (all_levels given all)
+unfolding specs.levels specs.spread
+levels_all _ [] = refl
+levels_all given (paragraph ∷ rest) =
+    let para = specs.paragraph_level given (specs.types_of paragraph) in
+    let here = specs.levels_of para paragraph in
+    ap (λ it. specs.spread paragraph here ++ it) (levels_all given rest)
+    ∙ sym (spread_both paragraph (joined rest) here (all_levels given rest) (levels_length para paragraph))
+
+pub levels_are : (given : Option ℕ) (text : List ℕ)
+    → specs.levels given (specs.paragraphs text) ≡ specs.spread text (all_levels given (specs.paragraphs text))
+levels_are given text =
+    levels_all given (specs.paragraphs text) ∙ ap (λ it. specs.spread it (all_levels given (specs.paragraphs text))) (joined_is text)
+
+pub infos_step : (given : Option ℕ) (start end : ℕ) (paragraph : List ℕ) (rest : List (List ℕ))
+    → end ≡ start + length (encode_all paragraph)
+    → specs.paragraph_infos given start (paragraph ∷ rest)
+      ≡ (start, end, specs.paragraph_level given (specs.types_of paragraph)) ∷ specs.paragraph_infos given end rest
+unfolding specs.paragraph_infos
+infos_step given start end paragraph rest is =
+    ap (λ (it : ℕ). (start, it, specs.paragraph_level given (specs.types_of paragraph)) ∷ specs.paragraph_infos given it rest) (sym is)
+
+pub infos_none : (given : Option ℕ) (start : ℕ) → specs.paragraph_infos given start [] ≡ []
+unfolding specs.paragraph_infos
+infos_none _ _ = refl
+
+pub encoded_parts : (n : ℕ) (text : List ℕ)
+    → length (encode_all text) ≡ length (encode_all (take n text)) + length (encode_all (drop n text))
+encoded_parts zero text = omega
+encoded_parts (suc _) [] = omega
+encoded_parts (suc n) (c ∷ text) =
+    omega only (
+      length-append (encode c) (encode_all text), length-append (encode c) (encode_all (take n text)), encoded_parts n text)
+
+encoded_joined : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encoded_joined [] _ = refl
+encoded_joined (c ∷ xs) ys =
+    ap (λ it. encode c ++ it) (encoded_joined xs ys) ∙ sym (append_assoc (encode c) (encode_all xs) (encode_all ys))
+
+first_byte : (c : ℕ) (rest : List ℕ) (byte : ℕ) → get_elem? (encode c ++ rest) 0 ≡ Some byte → byte / 64 ≢ 2
+first_byte c rest byte = grind
+
+at_length : (front back : List ℕ) → get_elem? (front ++ back) (length front) ≡ get_elem? back 0
+at_length [] _ = refl
+at_length (_ ∷ front) back = at_length front back
+
+between_two : (front back : List ℕ) → IsBoundary (encode_all (front ++ back)) (length (encode_all front))
+between_two front back =
+    subst (λ it. IsBoundary it (length (encode_all front))) (sym (encoded_joined front back))
+      (omega only (length-append (encode_all front) (encode_all back)), λ byte _ found. starts back byte (sym (at_length (encode_all front) (encode_all back)) ∙ found))
+  where
+    starts : (back : List ℕ) (byte : ℕ) → get_elem? (encode_all back) 0 ≡ Some byte → byte / 64 ≢ 2
+    starts [] byte found = absurd (grind only found)
+    starts (c ∷ back) byte found = first_byte c (encode_all back) byte found
+
+infos_within : (given : Option ℕ) (done : List ℕ) (all : List (List ℕ)) (start i : ℕ) (info : ℕ × ℕ × ℕ)
+    → start ≡ length (encode_all done) → get_elem? (specs.paragraph_infos given start all) i ≡ Some info
+    → IsRange (encode_all (done ++ joined all)) info.0 info.1
+unfolding specs.paragraph_infos
+infos_within _ _ [] _ _ _ _ found = absurd (grind only found)
+infos_within given done (paragraph ∷ rest) start zero info start_is found =
+    let end = start + length (encode_all paragraph) in
+    let end_is : end ≡ length (encode_all (done ++ paragraph)) =
+      omega only (start_is, ap length (encoded_joined done paragraph), length-append (encode_all done) (encode_all paragraph)) in
+    let text = encode_all (done ++ (paragraph ++ joined rest)) in
+    let here : (start, end, specs.paragraph_level given (specs.types_of paragraph)) ≡ info = grind only found in
+    subst (λ it. IsRange text it.0 it.1) here
+      (
+        omega, subst (IsBoundary text) (sym start_is) (between_two done (paragraph ++ joined rest)),
+        subst (IsBoundary text) (sym end_is)
+          (subst (λ it. IsBoundary (encode_all it) (length (encode_all (done ++ paragraph)))) (append_assoc done paragraph (joined rest))
+            (between_two (done ++ paragraph) (joined rest)))
+      )
+infos_within given done (paragraph ∷ rest) start (suc i) info start_is found =
+    let end_is : start + length (encode_all paragraph) ≡ length (encode_all (done ++ paragraph)) =
+      omega only (start_is, ap length (encoded_joined done paragraph), length-append (encode_all done) (encode_all paragraph)) in
+    subst (λ it. IsRange (encode_all it) info.0 info.1) (append_assoc done paragraph (joined rest))
+      (infos_within given (done ++ paragraph) rest (start + length (encode_all paragraph)) i info end_is found)
+
+mapped_at : {A C : Type 0} (f : A → C) (list : List A) (i : ℕ) {a : A} → get_elem? list i ≡ Some a → get_elem? (map f list) i ≡ Some (f a)
+mapped_at _ [] _ found = absurd (grind only found)
+mapped_at f (b ∷ _) zero {a = a} found = let same : b ≡ a = grind only found in ap (λ it. Some (f it)) same
+mapped_at f (_ ∷ list) (suc i) found = mapped_at f list i found
+
+pub ranges_are : (given : Option ℕ) (text : List ℕ) (all : List (ParagraphInfo ℕ))
+    → specs.infos all ≡ specs.paragraph_infos given 0 (specs.paragraphs text) → RangesIn (encode_all text) all
+ranges_are given text all are i para found =
+    subst (λ it. IsRange (encode_all it) para.range.start para.range.end) (joined_is text)
+      (infos_within given [] (specs.paragraphs text) 0 i (para.range.start, para.range.end, para.level) refl
+        (ap (λ it. get_elem? it i) (sym are) ∙ mapped_at (λ info. (info.range.start, info.range.end, info.level)) all i found))
+
+-- ---- P2 for a text
+
+abbrev Next : Bool → ℕ → BidiClass → List BidiClass → Option BidiClass
+Next full depth t rest =
+    cond (specs.is_separator t) (cond full (found_in full 0 rest) none) (
+      cond (specs.is_initiator t) (found_in full (suc depth) rest) (
+        cond (specs.is_pdi t) (found_in full (depth - 1) rest) (
+          cond (specs.is_strong t && eqb depth 0) (some t) (found_in full depth rest))))
+
+pub found_step : (full : Bool) (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → found_in full depth (t ∷ rest) ≡ Next full depth t rest
+unfolding found_in
+found_step _ _ _ _ = refl
+
+pub found_none : (full : Bool) (depth : ℕ) → found_in full depth [] ≡ none
+unfolding found_in
+found_none _ _ = refl
+
+After : ℕ → BidiClass → List BidiClass → Option BidiClass
+After depth t rest =
+    cond (specs.is_initiator t) (specs.first_strong (suc depth) rest) (
+      cond (specs.is_pdi t) (specs.first_strong (depth - 1) rest) (
+        cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest)))
+
+strong_step : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.first_strong depth (t ∷ rest) ≡ After depth t rest
+unfolding specs.first_strong After
+strong_step _ _ _ = refl
+
+strong_none : (depth : ℕ) → specs.first_strong depth [] ≡ none
+unfolding specs.first_strong
+strong_none _ = refl
+
+-- A separator is of type B, so P2 passes over it.
+strong_sep : (depth : ℕ) (t : BidiClass) → specs.is_separator t ≡ true → specs.first_strong depth [ t ] ≡ none
+unfolding specs.is_separator specs.is_initiator specs.is_pdi specs.is_strong After
+strong_sep depth t is =
+    strong_step depth t [] ∙ ap (λ it. After depth it []) (only_b t is) ∙ strong_none depth
+  where
+    only_b : (t : BidiClass) → specs.is_separator t ≡ true → t ≡ B
+    only_b t is = grind_qf
+
+first_begin : (c : ℕ) (all : List (List ℕ)) → specs.first_paragraph (specs.begin_with c all) ≡ c ∷ specs.first_paragraph all
+first_begin _ [] = refl
+first_begin _ (_ ∷ _) = refl
+
+pub first_only : (depth : ℕ) (text : List ℕ)
+    → found_in false depth (specs.types_of text)
+      ≡ specs.first_strong depth (specs.types_of (specs.first_paragraph (specs.paragraphs text)))
+unfolding After
+first_only depth [] =
+    found_none false depth ∙ sym (ap (λ it. specs.first_strong depth (specs.types_of (specs.first_paragraph it))) paragraphs_none ∙ strong_none depth)
+first_only depth (c ∷ text) =
+    let t = specs.class_of c in
+    let types = specs.types_of text in
+    let first = specs.first_paragraph (specs.paragraphs text) in
+    found_step false depth t types
+    ∙ split (specs.is_separator t)
+        (λ is.
+          ap (λ it. cond it none (After' depth t types)) is
+          ∙ sym (ap (λ it. specs.first_strong depth (specs.types_of (specs.first_paragraph it))) (paragraphs_sep c text is) ∙ strong_sep depth t is))
+        (λ is.
+          ap (λ it. cond it none (After' depth t types)) is
+          ∙ ap (λ it. cond (specs.is_initiator t) it (
+                cond (specs.is_pdi t) (found_in false (depth - 1) types) (
+                  cond (specs.is_strong t && eqb depth 0) (some t) (found_in false depth types)))) (first_only (suc depth) text)
+          ∙ ap (λ it. cond (specs.is_initiator t) (specs.first_strong (suc depth) (specs.types_of first)) (
+                cond (specs.is_pdi t) it (
+                  cond (specs.is_strong t && eqb depth 0) (some t) (found_in false depth types)))) (first_only (depth - 1) text)
+          ∙ ap (λ it. cond (specs.is_initiator t) (specs.first_strong (suc depth) (specs.types_of first)) (
+                cond (specs.is_pdi t) (specs.first_strong (depth - 1) (specs.types_of first)) (
+                  cond (specs.is_strong t && eqb depth 0) (some t) it))) (first_only depth text)
+          ∙ sym (strong_step depth t (specs.types_of first))
+          ∙ sym (ap (λ it. specs.first_strong depth (specs.types_of (specs.first_paragraph it))) (paragraphs_more c text is)
+              ∙ ap (λ it. specs.first_strong depth (specs.types_of it)) (first_begin c (specs.paragraphs text))))
+  where
+    After' : ℕ → BidiClass → List BidiClass → Option BidiClass
+    After' depth t rest =
+        cond (specs.is_initiator t) (found_in false (suc depth) rest) (
+          cond (specs.is_pdi t) (found_in false (depth - 1) rest) (
+            cond (specs.is_strong t && eqb depth 0) (some t) (found_in false depth rest)))
+
+abbrev or_else : Option BidiClass → Option BidiClass → Option BidiClass
+or_else found other = elim found [ some t ↦ some t | none ↦ other ]
+
+-- What P2 finds in the first paragraph, where `depth` isolates are open, or else in a later one.
+abbrev in_all : ℕ → List (List ℕ) → Option BidiClass
+in_all depth [] = specs.first_strong depth []
+in_all depth (paragraph ∷ rest) = or_else (specs.first_strong depth (specs.types_of paragraph)) (specs.first_found rest)
+
+found_first : (paragraph : List ℕ) (rest : List (List ℕ)) → specs.first_found (paragraph ∷ rest) ≡ in_all 0 (paragraph ∷ rest)
+unfolding specs.first_found
+found_first _ _ = refl
+
+found_all : (all : List (List ℕ)) → in_all 0 all ≡ specs.first_found all
+unfolding specs.first_found specs.first_strong
+found_all [] = refl
+found_all (paragraph ∷ rest) = sym (found_first paragraph rest)
+
+all_begin : (depth c : ℕ) (all : List (List ℕ))
+    → (let t = specs.class_of c in
+      in_all depth (specs.begin_with c all)
+        ≡ cond (specs.is_initiator t) (in_all (suc depth) all) (
+          cond (specs.is_pdi t) (in_all (depth - 1) all) (
+            cond (specs.is_strong t && eqb depth 0) (some t) (in_all depth all))))
+unfolding After specs.first_found
+all_begin depth c [] =
+    let t = specs.class_of c in
+    ap (λ it. or_else it (specs.first_found [])) (strong_step depth t [])
+    ∙ ends (After depth t []) ∙ refl
+  where
+    ends : (found : Option BidiClass) → or_else found (specs.first_found []) ≡ found
+    ends none = refl
+    ends (some _) = refl
+all_begin depth c (paragraph ∷ rest) =
+    let t = specs.class_of c in
+    let other = specs.first_found rest in
+    ap (λ it. or_else it other) (strong_step depth t (specs.types_of paragraph))
+    ∙ moved (specs.is_initiator t) (specs.is_pdi t) (specs.is_strong t && eqb depth 0) t
+        (specs.first_strong (suc depth) (specs.types_of paragraph)) (specs.first_strong (depth - 1) (specs.types_of paragraph))
+        (specs.first_strong depth (specs.types_of paragraph)) other
+  where
+    moved : (a b c : Bool) (t : BidiClass) (x y z other : Option BidiClass)
+        → or_else (cond a x (cond b y (cond c (some t) z))) other
+          ≡ cond a (or_else x other) (cond b (or_else y other) (cond c (some t) (or_else z other)))
+    moved true _ _ _ _ _ _ _ = refl
+    moved false true _ _ _ _ _ _ = refl
+    moved false false true _ _ _ _ _ = refl
+    moved false false false _ _ _ _ _ = refl
+
+first_of_all : (depth : ℕ) (text : List ℕ) → found_in true depth (specs.types_of text) ≡ in_all depth (specs.paragraphs text)
+first_of_all depth [] = found_none true depth ∙ sym (ap (in_all depth) paragraphs_none ∙ strong_none depth)
+first_of_all depth (c ∷ text) =
+    let t = specs.class_of c in
+    let types = specs.types_of text in
+    let all = specs.paragraphs text in
+    let rest = λ (x y z : Option BidiClass).
+      cond (specs.is_initiator t) x (cond (specs.is_pdi t) y (cond (specs.is_strong t && eqb depth 0) (some t) z)) in
+    found_step true depth t types
+    ∙ split (specs.is_separator t)
+        (λ is.
+          ap (λ it. cond it (found_in true 0 types) (rest (found_in true (suc depth) types) (found_in true (depth - 1) types) (found_in true depth types))) is
+          ∙ first_of_all 0 text ∙ found_all all
+          ∙ sym (ap (in_all depth) (paragraphs_sep c text is) ∙ ap (λ it. or_else it (specs.first_found all)) (strong_sep depth t is)))
+        (λ is.
+          ap (λ it. cond it (found_in true 0 types) (rest (found_in true (suc depth) types) (found_in true (depth - 1) types) (found_in true depth types))) is
+          ∙ ap (λ it. rest it (found_in true (depth - 1) types) (found_in true depth types)) (first_of_all (suc depth) text)
+          ∙ ap (λ it. rest (in_all (suc depth) all) it (found_in true depth types)) (first_of_all (depth - 1) text)
+          ∙ ap (λ it. rest (in_all (suc depth) all) (in_all (depth - 1) all) it) (first_of_all depth text)
+          ∙ sym (ap (in_all depth) (paragraphs_more c text is) ∙ all_begin depth c all))
+
+pub found_all_is : (text : List ℕ) → found_in true 0 (specs.types_of text) ≡ specs.first_found (specs.paragraphs text)
+found_all_is text = first_of_all 0 text ∙ found_all (specs.paragraphs text)

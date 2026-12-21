@@ -1,0 +1,462 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Level runs and isolating run sequences: what the definition says of them, in the form in which the code finds it.
+mod Sequences where
+
+use Rattle.unicode_bidi.specs as specs
+from Rattle.unicode_bidi.crate.proofs.Lists use empty
+from Rattle.unicode_bidi.specs use Kept
+from Rattle.unicode_bidi.specs.Runs use all_marked, chain, coded, marked, next_from, pending, starts_from, tail
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use class-BidiClass as BidiClass
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, map-append, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Runs : Type 0
+Runs = List (List Kept)
+
+-- No run is empty.
+abbrev pub AllFull : Runs → Type 0
+AllFull [] = ⊤
+AllFull (run ∷ runs) = (0 < length run) × AllFull runs
+
+joined_full : (u : Kept) (runs : Runs) → AllFull runs → AllFull (specs.join u runs)
+joined_full _ [] _ = (omega, tt)
+joined_full _ ([] ∷ _) full = (omega, full.1)
+joined_full u ((v ∷ run) ∷ runs) full =
+    split (eqb u.level v.level)
+      (λ is. subst (λ it. AllFull (cond it ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs))) (sym is) (omega, full.1))
+      (λ is. subst (λ it. AllFull (cond it ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs))) (sym is) (omega, full))
+
+pub full : (units : List Kept) → AllFull (specs.level_runs units)
+unfolding specs.level_runs
+full [] = tt
+full (u ∷ units) = joined_full u (specs.level_runs units) (full units)
+
+joined_units : (u : Kept) (runs : Runs) → specs.all_units (specs.join u runs) ≡ u ∷ specs.all_units runs
+joined_units _ [] = refl
+joined_units _ ([] ∷ _) = refl
+joined_units u ((v ∷ run) ∷ runs) =
+    split (eqb u.level v.level)
+      (λ is. ap (λ it. specs.all_units (cond it ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs))) is)
+      (λ is. ap (λ it. specs.all_units (cond it ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs))) is)
+
+-- The runs, one after the other, are the list.
+pub same_units : (units : List Kept) → specs.all_units (specs.level_runs units) ≡ units
+unfolding specs.level_runs
+same_units [] = refl
+same_units (u ∷ units) = joined_units u (specs.level_runs units) ∙ ap (λ it. u ∷ it) (same_units units)
+
+-- ---- Where the runs start
+
+abbrev pub Starting : (v : Kept) (runs : Runs) → Type 0
+Starting v runs = (run : List Kept) × (later : Runs) × (runs ≡ (v ∷ run) ∷ later)
+
+joined_starts : (u : Kept) (runs : Runs) → Starting u (specs.join u runs)
+joined_starts _ [] = ([], [], refl)
+joined_starts _ ([] ∷ runs) = ([], runs, refl)
+joined_starts u ((v ∷ run) ∷ runs) =
+    split (eqb u.level v.level)
+      (λ is. (v ∷ run, runs, ap (λ it. cond it ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs)) is))
+      (λ is. ([], (v ∷ run) ∷ runs, ap (λ it. cond it ((u ∷ v ∷ run) ∷ runs) ([ u ] ∷ (v ∷ run) ∷ runs)) is))
+
+starting : (v : Kept) (units : List Kept) → Starting v (specs.level_runs (v ∷ units))
+unfolding specs.level_runs
+starting v units = joined_starts v (specs.level_runs units)
+
+starts_at : {p q : ℕ} (runs : Runs) → p ≡ q → starts_from p runs ≡ starts_from q runs
+starts_at runs same = ap (λ it. starts_from it runs) same
+
+pub same_run : (u v : Kept) (units : List Kept) (i : ℕ) → u.level ≡ v.level
+    → tail (starts_from i (specs.level_runs (u ∷ v ∷ units))) ≡ tail (starts_from (suc i) (specs.level_runs (v ∷ units)))
+unfolding specs.level_runs
+same_run u v units i same =
+    let (run, later, is) = starting v units in
+    let equal : eqb u.level v.level ≡ true = grind only same in
+    ap (λ it. tail (starts_from i (specs.join u it))) is
+    ∙ ap (λ it. tail (starts_from i (cond it ((u ∷ v ∷ run) ∷ later) ([ u ] ∷ (v ∷ run) ∷ later)))) equal
+    ∙ starts_at later (let same_place : i + length (u ∷ v ∷ run) ≡ suc i + length (v ∷ run) = omega in same_place)
+    ∙ sym (ap (λ it. tail (starts_from (suc i) it)) is)
+
+pub new_run : (u v : Kept) (units : List Kept) (i : ℕ) → (u.level ≡ v.level → ⊥)
+    → tail (starts_from i (specs.level_runs (u ∷ v ∷ units)))
+      ≡ suc i ∷ tail (starts_from (suc i) (specs.level_runs (v ∷ units)))
+unfolding specs.level_runs
+new_run u v units i other =
+    let (run, later, is) = starting v units in
+    let differ : eqb u.level v.level ≡ false = grind only other in
+    ap (λ it. tail (starts_from i (specs.join u it))) is
+    ∙ ap (λ it. tail (starts_from i (cond it ((u ∷ v ∷ run) ∷ later) ([ u ] ∷ (v ∷ run) ∷ later)))) differ
+    ∙ starts_at ((v ∷ run) ∷ later) (let same_place : i + length [ u ] ≡ suc i = omega in same_place)
+    ∙ sym (ap (λ it. suc i ∷ tail (starts_from (suc i) it)) is)
+
+pub starts_length : (place : ℕ) (runs : Runs) → length (starts_from place runs) ≡ suc (length runs)
+starts_length _ [] = refl
+starts_length place (run ∷ runs) = omega only (starts_length (place + length run) runs)
+
+pub start_at : (place : ℕ) (runs : Runs) (k : ℕ) → k ≤ length runs
+    → get_elem? (starts_from place runs) k ≡ Some (place + specs.start_of runs k)
+start_at place [] zero _ = ap Some omega
+start_at _ [] (suc _) short = absurd (omega only short)
+start_at place (_ ∷ _) zero _ = ap Some omega
+start_at place (run ∷ runs) (suc k) short =
+    start_at (place + length run) runs k (omega only short)
+    ∙ ap Some (omega only (length-append run (specs.all_units (take k runs))))
+
+pub start_next : (runs : Runs) (k : ℕ) → k < length runs
+    → specs.start_of runs (suc k) ≡ specs.start_of runs k + length (specs.run_at runs k)
+start_next [] _ short = absurd (omega only short)
+start_next (run ∷ _) zero _ = omega only (length-append run [])
+start_next (run ∷ runs) (suc k) short =
+    omega only (
+      start_next runs k (omega only short), length-append run (specs.all_units (take (suc k) runs)),
+      length-append run (specs.all_units (take k runs)))
+
+pub run_full : (runs : Runs) (k : ℕ) → AllFull runs → k < length runs → 0 < length (specs.run_at runs k)
+run_full [] _ _ short = absurd (omega only short)
+run_full (_ ∷ _) zero full _ = full.0
+run_full (_ ∷ runs) (suc k) full short = run_full runs k full.1 (omega only short)
+
+pub run_there : (runs : Runs) (k : ℕ) → k < length runs → get_elem? runs k ≡ Some (specs.run_at runs k)
+run_there [] _ short = absurd (omega only short)
+run_there (_ ∷ _) zero _ = refl
+run_there (_ ∷ runs) (suc k) short = run_there runs k (omega only short)
+
+-- The units before run `k`, the run, and those after it.
+pub around : (runs : Runs) (k : ℕ) → k < length runs
+    → specs.all_units runs
+      ≡ specs.all_units (take k runs) ++ (specs.run_at runs k ++ specs.all_units (drop (suc k) runs))
+around [] _ short = absurd (omega only short)
+around (_ ∷ _) zero _ = refl
+around (run ∷ runs) (suc k) short =
+    ap (λ it. run ++ it) (around runs k (omega only short))
+    ∙ sym (append_assoc run (specs.all_units (take k runs)) (specs.run_at runs k ++ specs.all_units (drop (suc k) runs)))
+
+pub unit_in : (runs : Runs) (k j : ℕ) → k < length runs → j < length (specs.run_at runs k)
+    → get_elem? (specs.all_units runs) (specs.start_of runs k + j) ≡ get_elem? (specs.run_at runs k) j
+unit_in [] _ _ short _ = absurd (omega only short)
+unit_in (run ∷ runs) zero j _ below =
+    ap (get_elem? (run ++ specs.all_units runs)) {x = 0 + j} {y = j} omega ∙ at_front run (specs.all_units runs) j below
+unit_in (run ∷ runs) (suc k) j short below =
+    at_back run (specs.all_units runs) (length (run ++ specs.all_units (take k runs)) + j) (specs.start_of runs k + j)
+      (omega only (length-append run (specs.all_units (take k runs))))
+    ∙ unit_in runs k j (omega only short) below
+
+pub end_in : (runs : Runs) (k : ℕ) → k ≤ length runs → specs.start_of runs k ≤ length (specs.all_units runs)
+end_in _ zero _ = omega
+end_in [] (suc _) short = absurd (omega only short)
+end_in (run ∷ runs) (suc k) short =
+    omega only (
+      end_in runs k (omega only short), length-append run (specs.all_units (take k runs)),
+      length-append run (specs.all_units runs))
+
+pub all_in : (runs : Runs) (k : ℕ) → length runs ≤ k → specs.start_of runs k ≡ length (specs.all_units runs)
+all_in runs k long = ap (λ it. length (specs.all_units it)) (take_of_length-le runs long)
+
+pub run_part : (runs : Runs) (k : ℕ) → k < length runs
+    → specs.part (specs.start_of runs k) (specs.start_of runs (suc k)) (specs.all_units runs) ≡ specs.run_at runs k
+run_part runs k short =
+    let before = specs.all_units (take k runs) in
+    let run = specs.run_at runs k in
+    let after = specs.all_units (drop (suc k) runs) in
+    ap (λ it. drop (length before) (take (specs.start_of runs (suc k)) it)) (around runs k short)
+    ∙ ap (λ it. drop (length before) (take it (before ++ (run ++ after)))) (start_next runs k short ∙ sym (length-append before run))
+    ∙ ap (λ it. drop (length before) (take (length (before ++ run)) it)) (sym (append_assoc before run after))
+    ∙ ap (drop (length before)) (take_left (before ++ run) after) ∙ drop_left before run
+
+pub first_there : (run : List Kept) → 0 < length run → get_elem? run 0 ≡ Some (specs.first_of run)
+first_there [] some_unit = absurd (omega only some_unit)
+first_there (_ ∷ _) _ = refl
+
+pub last_there : (run : List Kept) → 0 < length run → get_elem? run (length run - 1) ≡ Some (specs.last_of run)
+last_there [] some_unit = absurd (omega only some_unit)
+last_there (_ ∷ []) _ = refl
+last_there (u ∷ v ∷ run) _ =
+    ap (get_elem? (u ∷ v ∷ run)) {x = length (u ∷ v ∷ run) - 1} {y = suc (length (v ∷ run) - 1)} omega ∙ last_there (v ∷ run) omega
+
+pub first_with : (run rest : List Kept) → 0 < length run → specs.first_of (run ++ rest) ≡ specs.first_of run
+first_with [] _ some_unit = absurd (omega only some_unit)
+first_with (_ ∷ _) _ _ = refl
+
+-- ---- What the PDIs lead to
+
+abbrev types_in : List (BidiClass × ℕ) → List BidiClass
+types_in = map λ it. it.0
+
+abbrev codes_in : List (BidiClass × ℕ) → List ℕ
+codes_in = map λ it. it.1
+
+tail_at : (list : List ℕ) (d other : ℕ) → get_or (tail list) d other ≡ get_or list (suc d) other
+tail_at [] _ _ = refl
+tail_at (_ ∷ _) _ _ = refl
+
+abbrev code_at : List ℕ → Option ℕ → ℕ
+code_at _ none = 0xFFFFFFFFFFFFFFFF
+code_at codes (some n) = get_or codes n 0xFFFFFFFFFFFFFFFF
+
+code_more : (code : ℕ) (codes : List ℕ) (at : Option ℕ) → code_at (code ∷ codes) (specs.one_more at) ≡ code_at codes at
+code_more _ _ none = refl
+code_more _ _ (some _) = refl
+
+pending_at : (list : List (BidiClass × ℕ)) (depth : ℕ)
+    → get_or (pending list) depth 0xFFFFFFFFFFFFFFFF ≡ code_at (codes_in list) (specs.matching_pdi depth (types_in list))
+unfolding pending specs.matching_pdi
+pending_at [] _ = refl
+pending_at ((t, code) ∷ list) depth =
+    let rest = pending list in
+    let types = types_in list in
+    let codes = codes_in list in
+    let none_code : ℕ = 0xFFFFFFFFFFFFFFFF in
+    split (specs.is_initiator t)
+      (λ is.
+        ap (λ it. get_or (cond it (tail rest) (cond (specs.is_pdi t) (code ∷ rest) rest)) depth none_code) is
+        ∙ tail_at rest depth none_code ∙ pending_at list (suc depth)
+        ∙ sym (code_more code codes (specs.matching_pdi (suc depth) types))
+        ∙ sym (ap (λ it. code_at (code ∷ codes) (cond it (specs.one_more (specs.matching_pdi (suc depth) types)) (cond (specs.is_pdi t) (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) types))) (specs.one_more (specs.matching_pdi depth types))))) is))
+      (λ isn't.
+        ap (λ it. get_or (cond it (tail rest) (cond (specs.is_pdi t) (code ∷ rest) rest)) depth none_code) isn't
+        ∙ split (specs.is_pdi t)
+            (λ pdi.
+              ap (λ it. get_or (cond it (code ∷ rest) rest) depth none_code) pdi
+              ∙ closes code codes rest types (pending_at list) depth
+              ∙ sym (ap (λ it. code_at (code ∷ codes) (cond it (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) types))) (specs.one_more (specs.matching_pdi depth types)))) pdi))
+            (λ other.
+              ap (λ it. get_or (cond it (code ∷ rest) rest) depth none_code) other ∙ pending_at list depth
+              ∙ sym (code_more code codes (specs.matching_pdi depth types))
+              ∙ sym (ap (λ it. code_at (code ∷ codes) (cond it (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) types))) (specs.one_more (specs.matching_pdi depth types)))) other))
+        ∙ sym (ap (λ it. code_at (code ∷ codes) (cond it (specs.one_more (specs.matching_pdi (suc depth) types)) (cond (specs.is_pdi t) (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) types))) (specs.one_more (specs.matching_pdi depth types))))) isn't))
+  where
+    closes : (code : ℕ) (codes rest : List ℕ) (types : List BidiClass)
+        → ((d : ℕ) → get_or rest d 0xFFFFFFFFFFFFFFFF ≡ code_at codes (specs.matching_pdi d types))
+        → (depth : ℕ) → get_or (code ∷ rest) depth 0xFFFFFFFFFFFFFFFF
+          ≡ code_at (code ∷ codes) (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) types)))
+    closes _ _ _ _ _ zero = refl
+    closes code codes rest types before (suc d) =
+        let deep : eqb (suc d) 0 ≡ false = grind in
+        before d ∙ sym (code_more code codes (specs.matching_pdi d types))
+        ∙ ap (λ it. code_at (code ∷ codes) (specs.one_more (specs.matching_pdi it types))) (let less : d ≡ suc d - 1 = omega in less)
+        ∙ sym (ap (λ it. code_at (code ∷ codes) (cond it (some 0) (specs.one_more (specs.matching_pdi (suc d - 1) types)))) deep)
+
+marked_types : (code : ℕ) (run : List Kept) → types_in (marked code run) ≡ map (λ u. specs.class_of u.char) run
+marked_types _ [] = refl
+marked_types _ (u ∷ run) = ap (λ it. specs.class_of u.char ∷ it) (marked_types 0xFFFFFFFFFFFFFFFF run)
+
+all_types : (k : ℕ) (runs : Runs) → types_in (all_marked k runs) ≡ map (λ u. specs.class_of u.char) (specs.all_units runs)
+all_types _ [] = refl
+all_types k (run ∷ runs) =
+    map-append (λ it. it.0) (marked k run) (all_marked (suc k) runs)
+    ∙ ap (λ it. it ++ types_in (all_marked (suc k) runs)) (marked_types k run)
+    ∙ ap (λ it. map (λ u. specs.class_of u.char) run ++ it) (all_types (suc k) runs)
+    ∙ sym (map-append (λ u. specs.class_of u.char) run (specs.all_units runs))
+
+no_codes : (run : List Kept) (n : ℕ) (others : List ℕ) → n < length run
+    → get_or (codes_in (marked 0xFFFFFFFFFFFFFFFF run) ++ others) n 0xFFFFFFFFFFFFFFFF ≡ 0xFFFFFFFFFFFFFFFF
+no_codes [] _ _ below = absurd (omega only below)
+no_codes (_ ∷ _) zero _ _ = refl
+no_codes (_ ∷ run) (suc n) others below = no_codes run n others (omega only below)
+
+code_beyond : (code : ℕ) (run : List Kept) (n : ℕ) (others : List ℕ) → length run ≤ n
+    → get_or (codes_in (marked code run) ++ others) n 0xFFFFFFFFFFFFFFFF ≡ get_or others (n - length run) 0xFFFFFFFFFFFFFFFF
+code_beyond _ [] n others _ = ap (λ it. get_or others it 0xFFFFFFFFFFFFFFFF) omega
+code_beyond _ (_ ∷ _) zero _ long = absurd (omega only long)
+code_beyond _ (_ ∷ run) (suc n) others long =
+    code_beyond 0xFFFFFFFFFFFFFFFF run n others (omega only long) ∙ ap (λ it. get_or others it 0xFFFFFFFFFFFFFFFF) omega
+
+shifted_more : (by : ℕ) (at : Option ℕ) → coded (specs.shifted (suc by) at) ≡ coded (specs.shifted by (specs.one_more at))
+shifted_more _ none = refl
+shifted_more _ (some _) = omega
+
+code_is : (k : ℕ) (runs : Runs) (n : ℕ) → AllFull runs
+    → get_or (codes_in (all_marked k runs)) n 0xFFFFFFFFFFFFFFFF ≡ coded (specs.shifted k (specs.run_after n runs))
+unfolding specs.run_after
+code_is _ [] _ _ = refl
+code_is k ([] ∷ _) _ full = absurd (omega only full.0)
+code_is k ((u ∷ run) ∷ runs) zero _ = omega
+code_is k ((u ∷ run) ∷ runs) (suc n) full =
+    let units = u ∷ run in
+    let others = codes_in (all_marked (suc k) runs) in
+    let later = specs.one_more (specs.run_after (suc n - length units) runs) in
+    let deep : eqb (suc n) 0 ≡ false = grind in
+    ap (λ it. get_or it (suc n) 0xFFFFFFFFFFFFFFFF) (map-append (λ it. it.1) (marked k units) (all_marked (suc k) runs))
+    ∙ split (ltb (suc n) (length units))
+        (λ is. no_codes run n others (grind only is) ∙ sym (ap (λ it. coded (specs.shifted k (cond it none later))) is))
+        (λ is.
+          code_beyond k units (suc n) others (grind only is) ∙ code_is (suc k) runs (suc n - length units) full.1
+          ∙ shifted_more k (specs.run_after (suc n - length units) runs)
+          ∙ sym (ap (λ it. coded (specs.shifted k (cond it none later))) is))
+    ∙ sym (ap (λ it. coded (specs.shifted k (cond it (some 0) (cond (ltb (suc n) (length units)) none later)))) deep)
+
+-- The first PDI without an isolate initiator after run `k` leads to the next run of its sequence.
+pub next_is : (runs : Runs) (k : ℕ) → AllFull (drop (suc k) runs)
+    → specs.is_initiator (specs.class_of (specs.last_of (specs.run_at runs k)).char) ≡ true
+    → coded (specs.next_run runs k)
+      ≡ get_or (pending (all_marked (suc k) (drop (suc k) runs))) 0 0xFFFFFFFFFFFFFFFF
+unfolding specs.next_run
+next_is runs k full is =
+    let later = drop (suc k) runs in
+    let at = specs.matching_pdi 0 (map (λ u. specs.class_of u.char) (specs.all_units later)) in
+    ap (λ it. coded (cond it (elim at [ some n ↦ specs.shifted (suc k) (specs.run_after n later) | none ↦ none ]) none)) is
+    ∙ by_place at
+    ∙ sym (pending_at (all_marked (suc k) later) 0
+        ∙ ap (λ it. code_at (codes_in (all_marked (suc k) later)) (specs.matching_pdi 0 it)) (all_types (suc k) later))
+  where
+    by_place : (at : Option ℕ)
+        → coded (elim at [ some n ↦ specs.shifted (suc k) (specs.run_after n (drop (suc k) runs)) | none ↦ none ])
+          ≡ code_at (codes_in (all_marked (suc k) (drop (suc k) runs))) at
+    by_place none = refl
+    by_place (some n) = sym (code_is (suc k) (drop (suc k) runs) n full)
+
+pub no_next : (runs : Runs) (k : ℕ)
+    → specs.is_initiator (specs.class_of (specs.last_of (specs.run_at runs k)).char) ≡ false → specs.next_run runs k ≡ none
+unfolding specs.next_run
+no_next runs k isn't =
+    let later = drop (suc k) runs in
+    ap (λ it. cond it (elim (specs.matching_pdi 0 (map (λ u. specs.class_of u.char) (specs.all_units later))) [ some n ↦ specs.shifted (suc k) (specs.run_after n later) | none ↦ none ]) none) isn't
+
+-- ---- The next run comes later
+
+after_below : (n : ℕ) (runs : Runs) {m : ℕ} → specs.run_after n runs ≡ some m → m < length runs
+unfolding specs.run_after
+after_below _ [] is = absurd (grind only is)
+after_below n (run ∷ runs) {m = m} is =
+    let later = specs.run_after (n - length run) runs in
+    split (eqb n 0)
+      (λ zero_n.
+        let same : some 0 ≡ some m =
+          sym (ap (λ it. cond it (some 0) (cond (ltb n (length run)) none (specs.one_more later))) zero_n) ∙ is in
+        grind only same)
+      (λ some_n.
+        split (ltb n (length run))
+          (λ within.
+            let same : none ≡ some m =
+              sym (ap (λ it. cond it (some 0) (cond (ltb n (length run)) none (specs.one_more later))) some_n
+                ∙ ap (λ it. cond it none (specs.one_more later)) within) ∙ is in
+            absurd (grind only same))
+          (λ beyond.
+            below_more later (λ x found. after_below (n - length run) runs found)
+              (sym (ap (λ it. cond it (some 0) (cond (ltb n (length run)) none (specs.one_more later))) some_n
+                ∙ ap (λ it. cond it none (specs.one_more later)) beyond) ∙ is)))
+  where
+    below_more : (at : Option ℕ) → ((x : ℕ) → at ≡ some x → x < length runs) → specs.one_more at ≡ some m → m < length (run ∷ runs)
+    below_more none _ is = absurd (grind only is)
+    below_more (some x) before is = grind only (before x refl, is)
+
+pub next_later : (runs : Runs) (k : ℕ) {m : ℕ} → specs.next_run runs k ≡ some m → (k < m) × (m < length runs)
+unfolding specs.next_run
+next_later runs k {m = m} is =
+    let later = drop (suc k) runs in
+    let at = specs.matching_pdi 0 (map (λ u. specs.class_of u.char) (specs.all_units later)) in
+    let found : Option ℕ = elim at [ some n ↦ specs.shifted (suc k) (specs.run_after n later) | none ↦ none ] in
+    split (specs.is_initiator (specs.class_of (specs.last_of (specs.run_at runs k)).char))
+      (λ initiates. by_place at (sym (ap (λ it. cond it found none) initiates) ∙ is))
+      (λ other. absurd (let same : none ≡ some m = sym (ap (λ it. cond it found none) other) ∙ is in grind only same))
+  where
+    by_run : (at : Option ℕ) → ((x : ℕ) → at ≡ some x → x < length (drop (suc k) runs)) → specs.shifted (suc k) at ≡ some m
+        → (k < m) × (m < length runs)
+    by_run none _ is = absurd (grind only is)
+    by_run (some x) before is =
+        let m_is : suc k + x ≡ m = grind only is in
+        let below = before x refl in
+        (omega only m_is, omega only (m_is, below, length-drop (suc k) runs))
+
+    by_place : (at : Option ℕ)
+        → elim at [ some n ↦ specs.shifted (suc k) (specs.run_after n (drop (suc k) runs)) | none ↦ none ] ≡ some m
+        → (k < m) × (m < length runs)
+    by_place none is = absurd (grind only is)
+    by_place (some n) is = by_run (specs.run_after n (drop (suc k) runs)) (λ x found. after_below n (drop (suc k) runs) found) is
+
+-- ---- Sequences
+
+abbrev Follow : Runs → (fuel : ℕ) → Option ℕ → List ℕ
+Follow runs fuel at = elim at [ some m ↦ specs.sequence_from fuel runs m | none ↦ [] ]
+
+enough : (runs : Runs) (f g k : ℕ) → k < length runs → length runs - k ≤ f → length runs - k ≤ g
+    → specs.sequence_from f runs k ≡ specs.sequence_from g runs k
+unfolding specs.sequence_from
+enough _ zero _ _ below less _ = absurd (omega only (below, less))
+enough _ (suc _) zero _ below _ less = absurd (omega only (below, less))
+enough runs (suc f) (suc g) k below less less' =
+    ap (λ it. k ∷ it) (follow (specs.next_run runs k) (λ x found. next_later runs k found) (λ m. enough runs f g m))
+  where
+    follow : (at : Option ℕ) → ((m : ℕ) → at ≡ some m → (k < m) × (m < length runs))
+        → ((m : ℕ) → m < length runs → length runs - m ≤ f → length runs - m ≤ g
+          → specs.sequence_from f runs m ≡ specs.sequence_from g runs m)
+        → Follow runs f at ≡ Follow runs g at
+    follow none _ _ = refl
+    follow (some m) later same =
+        let bounds = later m refl in
+        same m bounds.1 (omega only (less, bounds)) (omega only (less', bounds))
+
+pub whole_chain : (runs : Runs) (k : ℕ) → k < length runs → specs.sequence_from (length runs) runs k ≡ chain runs k
+whole_chain runs k below = enough runs (length runs) (length runs - k) k below omega omega
+
+pub chain_ends : (runs : Runs) (k : ℕ) → k < length runs → specs.next_run runs k ≡ none → chain runs k ≡ [ k ]
+unfolding specs.sequence_from
+chain_ends runs k below ends =
+    ap (λ it. specs.sequence_from it runs k) {x = length runs - k} {y = suc (length runs - k - 1)} (omega only below)
+    ∙ ap (λ it. k ∷ Follow runs (length runs - k - 1) it) ends
+
+pub chain_goes_on : (runs : Runs) (k m : ℕ) → k < length runs → specs.next_run runs k ≡ some m
+    → chain runs k ≡ k ∷ chain runs m
+unfolding specs.sequence_from
+chain_goes_on runs k m below next =
+    let bounds = next_later runs k next in
+    ap (λ it. specs.sequence_from it runs k) {x = length runs - k} {y = suc (length runs - k - 1)} (omega only below)
+    ∙ ap (λ it. k ∷ Follow runs (length runs - k - 1) it) next
+    ∙ ap (λ it. k ∷ it) (enough runs (length runs - k - 1) (length runs - m) m bounds.1 (omega only bounds) omega)
+
+abbrev pub InRuns : Runs → List ℕ → Type 0
+InRuns _ [] = ⊤
+InRuns runs (k ∷ ks) = (k < length runs) × InRuns runs ks
+
+pub sequence_in : (fuel : ℕ) (runs : Runs) (k : ℕ) → k < length runs → InRuns runs (specs.sequence_from fuel runs k)
+unfolding specs.sequence_from
+sequence_in zero _ _ _ = tt
+sequence_in (suc fuel) runs k below =
+    (below, follow (specs.next_run runs k) (λ x found. next_later runs k found) (λ m. sequence_in fuel runs m))
+  where
+    follow : (at : Option ℕ) → ((m : ℕ) → at ≡ some m → (k < m) × (m < length runs))
+        → ((m : ℕ) → m < length runs → InRuns runs (specs.sequence_from fuel runs m)) → InRuns runs (Follow runs fuel at)
+    follow none _ _ = tt
+    follow (some m) later within = within m (later m refl).1
+
+-- ---- Which runs go on another
+
+pub next_there : (runs : Runs) (k count i : ℕ) → i < count
+    → get_elem? (next_from runs k count) i ≡ Some (coded (specs.next_run runs (k + i)))
+next_there _ _ zero _ below = absurd (omega only below)
+next_there runs k (suc _) zero _ = ap (λ it. Some (coded (specs.next_run runs it))) omega
+next_there runs k (suc count) (suc i) below =
+    next_there runs (suc k) count i (omega only below) ∙ ap (λ it. Some (coded (specs.next_run runs it))) omega
+
+pub next_length : (runs : Runs) (k count : ℕ) → length (next_from runs k count) ≡ count
+next_length _ _ zero = refl
+next_length runs k (suc count) = omega only (next_length runs (suc k) count)
+
+-- A run doesn't go on itself or a later one.
+pub not_named : (runs : Runs) (k m : ℕ) → m ≤ k → specs.names m (specs.next_run runs k) ≡ false
+not_named runs k m less = by_next (specs.next_run runs k) (λ x found. next_later runs k found)
+  where
+    by_next : (at : Option ℕ) → ((x : ℕ) → at ≡ some x → (k < x) × (x < length runs)) → specs.names m at ≡ false
+    by_next none _ = refl
+    by_next (some x) later = let above = (later x refl).0 in grind only (above, less)
+
+pub continued_early : (runs : Runs) (extra m : ℕ) → specs.is_continued runs (extra + m) m ≡ specs.is_continued runs m m
+unfolding specs.is_continued
+continued_early runs zero m = ap (λ it. specs.is_continued runs it m) {x = 0 + m} {y = m} omega
+continued_early runs (suc extra) m =
+    ap (λ it. specs.is_continued runs it m) {x = suc extra + m} {y = suc (extra + m)} omega
+    ∙ ap (λ it. it || specs.is_continued runs (extra + m) m) (not_named runs (extra + m) m omega) ∙ continued_early runs extra m

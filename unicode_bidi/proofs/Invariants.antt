@@ -1,0 +1,496 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.given {𝓁} as asked_for
+use Rattle.unicode_bidi.specs as specs
+use Rattle.unicode_bidi.types as types
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
+from Rattle.unicode_bidi.specs use AtMost, spread
+from Rattle.unicode_bidi.specs.Laws use
+    AllAre, AllFrom, Blank, PairsBelow, Sorted, StackBelow, all_levels, first_end, found_in, highest_of, lowest, resolved,
+    runs_left, seek
+from Rattle.unicode_bidi.specs.Runs use
+    all_marked, chain, marked, next_from, pending, places_in, runs_in, starts_from, tail, units_in
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use Perm, append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub level-impl-Level-vec : asked_for.level-impl-Level-vec-given
+level-impl-Level-vec = record {
+  loop-number = λ now. (now.levels ++ now.number-iterator ≡ now.numbers.now) × AtMost 126 now.number-iterator;
+}
+
+abbrev pub level-has_rtl : asked_for.level-has_rtl-given
+level-has_rtl = record {
+  loop-level = λ now. specs.any_odd now.levels.now ≡ specs.any_odd now.level-iterator;
+}
+
+abbrev pub paragraph-first_strong : asked_for.paragraph-first_strong-given
+paragraph-first_strong = record {
+  loop-i = λ now.
+    (now.depth ≤ now.i) × (now.i ≤ length now.types.now)
+    × (specs.first_strong 0 now.types.now ≡ specs.first_strong now.depth (drop now.i now.types.now));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub text-decode : asked_for.text-decode-given
+text-decode = record {
+  loop-c = λ now. IsUtf8 now.c-iterator × (characters_of now.text.now ≡ now.chars ++ characters_of now.c-iterator);
+}
+
+abbrev pub text-types_of : asked_for.text-types_of-given
+text-types_of = record {
+  loop-c = λ now. specs.types_of now.chars.now ≡ now.types ++ specs.types_of now.c-iterator;
+}
+
+abbrev pub text-spread_types : asked_for.text-spread_types-given
+text-spread_types = record {
+  loop-i = λ now.
+    (now.i ≤ length now.chars.now)
+    × (spread now.chars.now now.types.now ≡ now.out ++ spread (drop now.i now.chars.now) (drop now.i now.types.now));
+  loop-i-measure = λ now. length now.chars - now.i;
+  loop-left = λ now.
+    (t : _) → get_elem? now.types.now now.i ≡ Some t
+      → spread now.chars.now now.types.now
+        ≡ now.out ++ (replicate now.left t ++ spread (drop (suc now.i) now.chars.now) (drop (suc now.i) now.types.now));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub text-spread_levels : asked_for.text-spread_levels-given
+text-spread_levels = record {
+  loop-i = λ now.
+    (now.i ≤ length now.chars.now)
+    × (spread now.chars.now now.levels.now ≡ now.out ++ spread (drop now.i now.chars.now) (drop now.i now.levels.now));
+  loop-i-measure = λ now. length now.chars - now.i;
+  loop-left = λ now.
+    spread now.chars.now now.levels.now
+      ≡ now.out
+        ++ (replicate now.left now.level ++ spread (drop (suc now.i) now.chars.now) (drop (suc now.i) now.levels.now));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub weak-w1 : asked_for.weak-w1-given
+weak-w1 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × (specs.w1 now.sos now.args.types.old ≡ take now.i now.types.old ++ specs.w1 now.previous (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub weak-w2 : asked_for.weak-w2-given
+weak-w2 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × (specs.w2 now.sos now.args.types.old ≡ take now.i now.types.old ++ specs.w2 now.strong (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub weak-w3 : asked_for.weak-w3-given
+weak-w3 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × (specs.w3 now.args.types.old ≡ take now.i now.types.old ++ specs.w3 (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub weak-w4 : asked_for.weak-w4-given
+weak-w4 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × (specs.w4 now.sos now.args.types.old ≡ take now.i now.types.old ++ specs.w4 now.previous (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub weak-w6 : asked_for.weak-w6-given
+weak-w6 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × (specs.w6 now.args.types.old ≡ take now.i now.types.old ++ specs.w6 (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub weak-w7 : asked_for.weak-w7-given
+weak-w7 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × (specs.w7 now.sos now.args.types.old ≡ take now.i now.types.old ++ specs.w7 now.strong (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub weak-fill : asked_for.weak-fill-given
+weak-fill = record {
+  loop-i = λ now.
+    (now.start ≤ now.i) × (now.i ≤ now.end) × (now.end ≤ length now.types.old)
+    × (now.types.old ≡ take now.start now.args.types.old ++ (replicate (now.i - now.start) now.t ++ drop now.i now.args.types.old));
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub explicit-close_isolate : asked_for.explicit-close_isolate-given
+explicit-close_isolate = record {
+  loop-stack = λ now.
+    specs.close_isolate (reverse now.args.stack.old) ≡ specs.close_isolate (reverse now.stack.old);
+  loop-stack-measure = λ now. length now.stack;
+}
+
+abbrev pub explicit-explicit : asked_for.explicit-explicit-given
+explicit-explicit = record {
+  loop-i = λ now.
+    (now.i ≤ length now.text.now) × (now.entry ≡ specs.last_entry now.status.stack)
+    × (now.status.overflow_isolates ≤ now.i) × (now.status.overflow_embeddings ≤ now.i)
+    × (now.status.valid_isolates ≤ now.i)
+    × (specs.explicit now.level (specs.started now.level) now.text.now now.types.now
+      ≡ now.units ++ specs.explicit now.level now.status (drop now.i now.text.now) (drop now.i now.types.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub weak-w5 : asked_for.weak-w5-given
+weak-w5 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old)
+    × ((previous : types.class-BidiClass) → specs.is_en previous ≡ now.after_number
+      → specs.w5 now.sos now.args.types.old ≡ take now.i now.types.old ++ specs.w5 previous (drop now.i now.types.old));
+  loop-i-measure = λ now. length now.types - now.i;
+  loop-end = λ now.
+    (now.i < now.end) × (now.end ≤ length now.types.old)
+    × AllAre specs.is_et (take (now.end - now.i) (drop now.i now.types.old));
+  loop-end-measure = λ now. length now.types - now.end;
+}
+
+abbrev pub neutral-bracket_pairs : asked_for.neutral-bracket_pairs-given
+neutral-bracket_pairs = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.now)
+    × StackBelow now.i (reverse now.stack) × Sorted now.found × PairsBelow now.i now.found
+    × (specs.bracket_pairs 0 [] [] now.types.now now.text.now
+      ≡ specs.bracket_pairs now.i (reverse now.stack) now.found (drop now.i now.types.now) (drop now.i now.text.now));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub neutral-unwind : asked_for.neutral-unwind-given
+neutral-unwind = record {
+  loop-i = λ now.
+    (now.i ≤ length now.stack.old) × (now.stack.old ≡ now.args.stack.old)
+    × (specs.unwind now.pair (reverse now.args.stack.old) ≡ specs.unwind now.pair (reverse (take now.i now.stack.old)));
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub neutral-insert : asked_for.neutral-insert-given
+neutral-insert = record {
+  loop-i = λ now.
+    (now.i ≤ length now.found.old) × (now.found.old ≡ now.args.found.old)
+    × AllFrom (suc now.pair.0) (drop now.i now.found.old);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub neutral-pair_direction : asked_for.neutral-pair_direction-given
+neutral-pair_direction = record {
+  loop-i = λ now.
+    (now.pair.0 < now.i) × (now.i ≤ now.pair.1)
+    × (specs.has_side now.e (drop (suc now.pair.0) (take now.pair.1 now.types.now))
+      ≡ specs.has_side now.e (drop now.i (take now.pair.1 now.types.now)))
+    × (specs.has_strong (drop (suc now.pair.0) (take now.pair.1 now.types.now))
+      ≡ now.is_strong || specs.has_strong (drop now.i (take now.pair.1 now.types.now)));
+  loop-i-measure = λ now. now.pair.1 - now.i;
+  loop-i-2 = λ now.
+    (now.i ≤ now.pair.0)
+    × (specs.last_side now.sos (take now.pair.0 now.types.now) ≡ specs.last_side now.sos (take now.i now.types.now));
+  loop-i-2-measure = λ now. now.i;
+}
+
+abbrev pub neutral-give : asked_for.neutral-give-given
+neutral-give = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old) × (length now.types.old ≡ length now.args.types.old)
+    × (specs.give now.t now.place now.args.types.old now.text.now
+      ≡ take now.i now.types.old ++ specs.marks_too now.t (drop now.i now.types.old) (drop now.i now.text.now));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub neutral-n0 : asked_for.neutral-n0-given
+neutral-n0 = record {
+  loop-k = λ now.
+    (now.k ≤ length now.pairs) × (length now.types.old ≡ length now.args.types.old)
+    × PairsBelow (length now.types.old) (drop now.k now.pairs)
+    × (specs.n0 now.e now.sos now.text.now now.args.types.old
+      ≡ specs.resolve_pairs now.e now.sos now.text.now (drop now.k now.pairs) now.types.old);
+  loop-k-measure = λ now. length now.pairs - now.k;
+}
+
+abbrev pub neutral-n1_n2 : asked_for.neutral-n1_n2-given
+neutral-n1_n2 = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.old) × (specs.is_neutral now.before ≡ false)
+    × (specs.n2 now.e (specs.n1 now.sos now.eos now.args.types.old)
+      ≡ take now.i now.types.old ++ specs.n2 now.e (specs.n1 now.before now.eos (drop now.i now.types.old)));
+  loop-i-measure = λ now. length now.types - now.i;
+  loop-end = λ now.
+    (now.i < now.end) × (now.end ≤ length now.types.old)
+    × AllAre specs.is_neutral (take (now.end - now.i) (drop now.i now.types.old));
+  loop-end-measure = λ now. length now.types - now.end;
+}
+
+abbrev pub runs-run_starts : asked_for.runs-run_starts-given
+runs-run_starts = record {
+  loop-i = λ now.
+    (1 ≤ now.i) × (now.i ≤ max 1 (length now.units.now))
+    × (starts_from 0 (specs.level_runs now.units.now)
+      ≡ now.starts ++ tail (starts_from (now.i - 1) (specs.level_runs (drop (now.i - 1) now.units.now))));
+  loop-i-measure = λ now. length now.units - now.i;
+}
+
+abbrev pub runs-next_runs : asked_for.runs-next_runs-given
+runs-next_runs = record {
+  loop-k = λ now.
+    let runs = specs.level_runs now.units.now in
+    (now.k ≤ now.count) × (now.count ≡ length runs)
+    × (now.next ≡ replicate now.k 0xFFFFFFFFFFFFFFFF ++ next_from runs now.k (now.count - now.k))
+    × (reverse now.pending ≡ pending (all_marked now.k (drop now.k runs)));
+  loop-k-measure = λ now. now.k;
+  loop-i = λ now.
+    let runs = specs.level_runs now.units.now in
+    let run = specs.run_at runs now.k in
+    (now.start ≤ now.i) × (now.i ≤ now.end) × (now.k < now.count) × (now.count ≡ length runs)
+    × (now.start ≡ specs.start_of runs now.k) × (now.end ≡ now.start + length run)
+    × (now.i ≡ now.end
+      → now.next ≡ replicate (suc now.k) 0xFFFFFFFFFFFFFFFF ++ next_from runs (suc now.k) (now.count - suc now.k))
+    × (now.i < now.end
+      → now.next ≡ replicate now.k 0xFFFFFFFFFFFFFFFF ++ next_from runs now.k (now.count - now.k))
+    × (reverse now.pending
+      ≡ pending (drop (now.i - now.start) (marked now.k run) ++ all_marked (suc now.k) (drop (suc now.k) runs)));
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub paragraph-resolve_isolates : asked_for.paragraph-resolve_isolates-given
+paragraph-resolve_isolates = record {
+  loop-i = λ now.
+    (now.i ≤ length now.args.types.old) × (length now.types.old ≡ length now.args.types.old)
+    × (now.types.old ≡ take now.i now.args.types.old ++ specs.resolve_isolates (drop now.i now.args.types.old))
+    × (now.found ≡ seek 0 (drop now.i now.args.types.old))
+    × ((d : ℕ) → get_or (reverse now.outer) d None ≡ seek (suc d) (drop now.i now.args.types.old));
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub resolve-continued_runs : asked_for.resolve-continued_runs-given
+resolve-continued_runs = record {
+  loop-k = λ now.
+    (now.k ≤ length now.next.now) × (length now.continued ≡ length now.next.now)
+    × ((runs : List (List specs.Kept)) → now.next.now ≡ next_from runs 0 (length runs)
+      → (m : ℕ) → m < length runs → get_elem? now.continued m ≡ Some (specs.is_continued runs now.k m));
+  loop-k-measure = λ now. length now.next - now.k;
+}
+
+abbrev pub resolve-add_run : asked_for.resolve-add_run-given
+resolve-add_run = record {
+  loop-i = λ now.
+    (now.start ≤ now.i) × (now.i ≤ now.end)
+    × (now.sequence.old.types ++ map (λ u. u.type) (specs.part now.i now.end now.units.now)
+      ≡ now.args.sequence.old.types ++ map (λ u. u.type) (specs.part now.start now.end now.units.now))
+    × (now.sequence.old.text ++ map (λ u. u.char) (specs.part now.i now.end now.units.now)
+      ≡ now.args.sequence.old.text ++ map (λ u. u.char) (specs.part now.start now.end now.units.now))
+    × (now.sequence.old.places ++ specs.count_from now.i (now.end - now.i)
+      ≡ now.args.sequence.old.places ++ specs.count_from now.start (now.end - now.start));
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub resolve-collect : asked_for.resolve-collect-given
+resolve-collect = record {
+  loop-next = λ now.
+    let runs = specs.level_runs now.units.now in
+    let rest = chain runs now.run in
+    (now.run < length runs)
+    × (now.sequence.old.types ++ map (λ u. u.type) (specs.units_of runs rest)
+      ≡ map (λ u. u.type) (units_in now.units.now now.first))
+    × (now.sequence.old.text ++ map (λ u. u.char) (specs.units_of runs rest)
+      ≡ map (λ u. u.char) (units_in now.units.now now.first))
+    × (now.sequence.old.places ++ specs.places_of runs rest ≡ places_in now.units.now now.first)
+    × (specs.last_run now.run rest ≡ specs.last_run now.first (runs_in now.units.now now.first));
+  loop-next-measure = λ now. length (specs.level_runs now.units) - now.run;
+}
+
+abbrev pub resolve-write_levels : asked_for.resolve-write_levels-given
+resolve-write_levels = record {
+  loop-i = λ now.
+    (now.i ≤ length now.places.now) × (length now.levels.old ≡ length now.args.levels.old)
+    × specs.AllBelow (length now.levels.old) (drop now.i now.places.now)
+    × (specs.put now.places.now (map (specs.implicit now.level) now.types.now) now.args.levels.old
+      ≡ specs.put (drop now.i now.places.now) (map (specs.implicit now.level) (drop now.i now.types.now)) now.levels.old)
+    × (specs.AtMost 126 now.args.levels.old → specs.AtMost 126 now.levels.old);
+  loop-i-measure = λ now. length now.places - now.i;
+}
+
+abbrev pub resolve-resolve_units : asked_for.resolve-resolve_units-given
+resolve-resolve_units = record {
+  loop-unit = λ now.
+    (now.levels ++ map (λ u. u.level) now.unit-iterator ≡ map (λ u. u.level) now.units.now) × specs.AtMost 126 now.levels;
+  loop-first = λ now.
+    let runs = specs.level_runs now.units.now in
+    (now.first ≤ length runs) × (length now.levels ≡ length now.units.now)
+    × (specs.resolve_units now.para now.units.now
+      ≡ specs.resolve_from now.para runs (length runs - now.first) now.first now.levels)
+    × specs.AtMost 126 now.levels;
+  loop-first-measure = λ now. length now.next - now.first;
+}
+
+abbrev pub resolve-levels_of : asked_for.resolve-levels_of-given
+resolve-levels_of = record {
+  loop-i = λ now.
+    (now.i ≤ length now.text.now) × (length now.types.now ≡ length now.text.now) × (now.next ≤ length now.levels)
+    × (now.args.out.old ++ specs.levels_of now.para now.text.now
+      ≡ now.out.old ++ specs.with_removed now.previous (drop now.i now.text.now) (drop now.next now.levels))
+    × (now.previous ≤ 126) × (specs.AtMost 126 now.args.out.old → specs.AtMost 126 now.out.old);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+-- ---- One line
+
+abbrev pub line-reset_levels : asked_for.line-reset_levels-given
+line-reset_levels = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.now) × (length now.levels.old ≡ length now.types.now)
+    × (specs.l1 now.para now.para now.types.now now.args.levels.old
+      ≡ take now.i now.levels.old
+        ++ specs.l1 now.para now.previous (drop now.i now.types.now) (drop now.i now.levels.old));
+  loop-i-measure = λ now. length now.types - now.i;
+  loop-end = λ now.
+    (now.i < now.end) × (now.end ≤ length now.types.now) × Blank (now.end - now.i) (drop now.i now.types.now);
+  loop-end-measure = λ now. length now.types - now.end;
+  loop-i-then-is_blank = λ now.
+    (now.i ≤ now.end) × (now.end ≤ length now.types.now) × (length now.levels.old ≡ length now.types.now)
+    × Blank (now.end - now.i) (drop now.i now.types.now)
+    × (now.resets ≡ specs.ends_blank (drop now.end now.types.now))
+    × (specs.l1 now.para now.para now.types.now now.args.levels.old
+      ≡ take now.i now.levels.old
+        ++ specs.l1 now.para now.previous (drop now.i now.types.now) (drop now.i now.levels.old));
+  loop-i-then-is_blank-measure = λ now. now.end - now.i;
+}
+
+abbrev pub line-reorder_visual : asked_for.line-reorder_visual-given
+line-reorder_visual = record {
+  loop-i = λ now.
+    (now.i ≤ length now.levels.now) × (now.order ≡ specs.count_from 0 now.i)
+    × (highest_of now.levels.now ≡ specs.higher now.high (highest_of (drop now.i now.levels.now)))
+    × (lowest now.levels.now
+      ≡ cond (ltb now.low (lowest (drop now.i now.levels.now))) now.low (lowest (drop now.i now.levels.now)))
+    × (now.high ≤ 126) × (1 ≤ now.low) × specs.AtMost 126 (take now.i now.levels.now);
+  loop-i-measure = λ now. length now.levels - now.i;
+  loop-low = λ now.
+    (1 ≤ now.low) × (now.high ≤ 126) × specs.AllBelow (length now.levels.now) now.order
+    × Perm (specs.count_from 0 (length now.levels.now)) now.order
+    × (specs.visual_order now.levels.now
+      ≡ specs.reverse_levels (λ place. get_or now.levels.now place 0) (suc now.high - now.low) now.high now.order);
+  loop-low-measure = λ now. suc now.high - now.low;
+}
+
+abbrev pub line-reverse_from : asked_for.line-reverse_from-given
+line-reverse_from = record {
+  loop-i = λ now.
+    (now.i ≤ length now.order.old) × specs.AllBelow (length now.levels.now) now.order.old
+    × (length now.order.old ≡ length now.args.order.old)
+    × (specs.reverse_from (λ place. get_or now.levels.now place 0) now.at_least [] now.args.order.old
+      ≡ take now.i now.order.old
+        ++ specs.reverse_from (λ place. get_or now.levels.now place 0) now.at_least [] (drop now.i now.order.old));
+  loop-i-measure = λ now. length now.order - now.i;
+  loop-i-2 = λ now.
+    (now.start < now.i) × (now.i ≤ length now.order.old)
+    × (specs.reverse_from (λ place. get_or now.levels.now place 0) now.at_least [] (drop now.start now.order.old)
+      ≡ specs.reverse_from (λ place. get_or now.levels.now place 0) now.at_least
+          (reverse (specs.part now.start now.i now.order.old)) (drop now.i now.order.old));
+  loop-i-2-measure = λ now. length now.order - now.i;
+}
+
+abbrev pub line-visual_runs : asked_for.line-visual_runs-given
+line-visual_runs = record {
+  loop-i = λ now.
+    let levels = take now.end now.levels.now in
+    let runs = specs.runs_from now.start (drop now.start levels) in
+    (now.start ≤ now.i) × (now.i ≤ now.end)
+    × (now.starts ++ map (λ run. run.0) (runs_left now.start now.i levels) ≡ map (λ run. run.0) runs)
+    × (now.run_levels ++ map (λ run. run.2) (runs_left now.start now.i levels) ≡ map (λ run. run.2) runs);
+  loop-i-measure = λ now. now.end - now.i;
+  loop-k = λ now.
+    let runs = specs.runs_from now.start (specs.part now.start now.end now.levels.now) in
+    specs.AllBelow (length runs) now.k-iterator
+    × (specs.ends now.runs ++ map (λ k. specs.bounds (get_or runs k (0, 0, 0))) now.k-iterator
+      ≡ map (λ k. specs.bounds (get_or runs k (0, 0, 0))) now.order);
+}
+
+abbrev pub line-per_char : asked_for.line-per_char-given
+line-per_char = record {
+  loop-c = λ now.
+    IsUtf8 now.c-iterator × (now.at + length now.c-iterator ≡ length now.text.now)
+    × (now.out ++ specs.at_characters (characters_of now.c-iterator) (drop now.at now.levels.now)
+      ≡ specs.at_characters (characters_of now.text.now) now.levels.now);
+}
+
+abbrev pub line-reorder_line : asked_for.line-reorder_line-given
+line-reorder_line = record {
+  loop-place = λ now.
+    specs.AllBelow (length now.chars) now.place-iterator
+    × (now.out ++ encode_all (map (λ place. get_or now.chars place 0) now.place-iterator)
+      ≡ encode_all (map (λ place. get_or now.chars place 0) now.order));
+}
+
+-- ---- A whole text
+
+abbrev pub info-byte_length : asked_for.info-byte_length-given
+info-byte_length = record {
+  loop-c = λ now. now.len + length (encode_all now.c-iterator) ≡ length (encode_all now.chars.now);
+}
+
+abbrev pub info-paragraph_end : asked_for.info-paragraph_end-given
+info-paragraph_end = record {
+  loop-i = λ now.
+    (now.i ≤ length now.types.now)
+    × (now.from + first_end (drop now.from now.types.now) ≡ now.i + first_end (drop now.i now.types.now));
+  loop-i-measure = λ now. length now.types - now.i;
+}
+
+abbrev pub info-resolve_paragraphs : asked_for.info-resolve_paragraphs-given
+info-resolve_paragraphs = record {
+  loop-from = λ now.
+    let left = specs.paragraphs (drop now.from now.chars.now) in
+    let all = specs.paragraphs now.chars.now in
+    (now.from ≤ length now.chars.now) × (length now.types.old ≡ length now.chars.now)
+    × (drop now.from now.types.old ≡ specs.types_of (drop now.from now.chars.now))
+    × (take now.from now.types.old ++ resolved left ≡ resolved all)
+    × (specs.infos now.paragraphs ++ specs.paragraph_infos now.given now.start left ≡ specs.paragraph_infos now.given 0 all)
+    × (now.with_levels ≡ true → now.levels.old ++ all_levels now.given left ≡ now.args.levels.old ++ all_levels now.given all)
+    × (specs.AtMost 126 now.args.levels.old → specs.AtMost 126 now.levels.old)
+    × (now.start + length (encode_all (drop now.from now.chars.now)) ≡ length (encode_all now.chars.now));
+  loop-from-measure = λ now. length now.chars - now.from;
+}
+
+abbrev pub info-is_pure_ltr : asked_for.info-is_pure_ltr-given
+info-is_pure_ltr = record {
+  loop-t = λ now. specs.is_pure_ltr now.types.now ≡ specs.is_pure_ltr now.t-iterator;
+}
+
+abbrev pub info-direction_by : asked_for.info-direction_by-given
+info-direction_by = record {
+  loop-level = λ now.
+    (specs.any_odd now.levels.now ≡ (now.rtl || specs.any_odd now.level-iterator))
+    × (specs.any_even now.levels.now ≡ (now.ltr || specs.any_even now.level-iterator)) × ((now.ltr && now.rtl) ≡ false);
+}
+
+abbrev pub info-base_direction : asked_for.info-base_direction-given
+info-base_direction = record {
+  loop-c = λ now.
+    IsUtf8 now.c-iterator × (now.depth + length now.c-iterator ≤ length now.text.now)
+    × (found_in now.full 0 (specs.types_of (characters_of now.text.now))
+      ≡ found_in now.full now.depth (specs.types_of (characters_of now.c-iterator)));
+}

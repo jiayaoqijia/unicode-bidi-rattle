@@ -1,0 +1,210 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The groups of classes, and the functions that go by the class or the level alone.
+from RattleGenerated.Prelude use ThisTarget
+mod Class {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.unicode_bidi.crate.proofs.Tables {𝓁} use 
+    class_at, class_row, code_below, decoded, mark_at, mark_row, named, no_bracket
+from Prim.Native.Nat use suc, zero, ◌/◌
+from Rattle.unicode_bidi.specs use bracket_of, class_of
+from Rattle.unicode_bidi.specs.Tables use mark_of
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub class-bidi_class-in_bounds-value-2 : needs.class-bidi_class-in_bounds-value-2-goal
+class-bidi_class-in_bounds-value-2 known = class_row known.code.result known.element-value.is
+
+pub class-bidi_class-in_bounds-value-4 : needs.class-bidi_class-in_bounds-value-4-goal
+class-bidi_class-in_bounds-value-4 known =
+    let is = class_at known.code.result known.element-value.is known.element-value-2.is known.element-value-3.is in
+    omega only (is, code_below (class_of known.code.result))
+
+pub class-bidi_class-returns : needs.class-bidi_class-returns-goal
+class-bidi_class-returns known =
+    let is = class_at known.code.result known.element-value.is known.element-value-2.is known.element-value-3.is in
+    grind only (is, decoded (class_of known.code.result), known.element-value-4.is, known.code.is)
+
+pub class-bracket-returns-then-code-ge65536 : needs.class-bracket-returns-then-code-ge65536-goal
+class-bracket-returns-then-code-ge65536 known =
+    sym (no_bracket known.args.c (omega only (known.if-code-ge65536.is, known.code.is)) (omega only known.ranges.c-is_char))
+
+pub class-bracket-in_bounds-value-2 : needs.class-bracket-in_bounds-value-2-goal
+class-bracket-in_bounds-value-2 known = mark_row known.code.result known.element-value.is
+
+unmarked : (bracket : Option (ℕ × Bool)) (mark : ℕ) → mark ≡ mark_of bracket → mark ≡ 0
+    → ((c : ℕ) → bracket ≡ Some (c, false) → c ≢ 0) → bracket ≡ None
+unmarked None _ _ _ _ = refl
+unmarked (Some (_, true)) _ is zero_mark _ = absurd (omega only (is, zero_mark))
+unmarked (Some (c, false)) _ is zero_mark some = absurd (some c refl (omega only (is, zero_mark)))
+
+marked : (bracket : Option (ℕ × Bool)) (mark : ℕ) → mark ≡ mark_of bracket → mark ≢ 0
+    → bracket ≡ Some (mark / 2, eqb (mark % 2) 1)
+marked None _ is other = absurd (other is)
+marked (Some (c, true)) mark is _ = grind only is
+marked (Some (c, false)) mark is _ = grind only is
+
+pub class-bracket-returns : needs.class-bracket-returns-goal
+class-bracket-returns known =
+    let is = mark_at known.code.result known.element-value.is known.element-value-2.is known.element-value-3.is in
+    let same : bracket_of known.code.result ≡ bracket_of known.args.c = ap bracket_of known.code.is in
+    elim known.if-mark-eq0.branch [
+      inl way ↦
+        way.value-is
+        ∙ sym (unmarked (bracket_of known.code.result) known.element-value-3.value is way.if-mark-eq0.is
+            (λ c. named known.code.result c))
+        ∙ same
+    | inr way ↦
+        way.value-is ∙ sym (marked (bracket_of known.code.result) known.element-value-3.value is way.if-mark-eq0.is) ∙ same
+    ]
+
+pub class-is_initiator-returns : needs.class-is_initiator-returns-goal
+unfolding specs.is_initiator
+class-is_initiator-returns known = grind_qf
+
+pub class-is_pdi-returns : needs.class-is_pdi-returns-goal
+unfolding specs.is_pdi
+class-is_pdi-returns known = grind_qf
+
+pub class-is_fsi-returns : needs.class-is_fsi-returns-goal
+unfolding specs.is_fsi
+class-is_fsi-returns known = grind_qf
+
+pub class-is_strong-returns : needs.class-is_strong-returns-goal
+unfolding specs.is_strong
+class-is_strong-returns known = grind_qf
+
+pub class-is_separator-returns : needs.class-is_separator-returns-goal
+unfolding specs.is_separator
+class-is_separator-returns known = grind_qf
+
+pub class-is_removed-returns : needs.class-is_removed-returns-goal
+unfolding specs.is_removed
+class-is_removed-returns known = grind_qf
+
+pub class-is_l-returns : needs.class-is_l-returns-goal
+unfolding specs.is_l
+class-is_l-returns known = grind_qf
+
+pub class-is_al-returns : needs.class-is_al-returns-goal
+unfolding specs.is_al
+class-is_al-returns known = grind_qf
+
+pub class-is_en-returns : needs.class-is_en-returns-goal
+unfolding specs.is_en
+class-is_en-returns known = grind_qf
+
+pub class-is_an-returns : needs.class-is_an-returns-goal
+unfolding specs.is_an
+class-is_an-returns known = grind_qf
+
+pub class-is_es-returns : needs.class-is_es-returns-goal
+unfolding specs.is_es
+class-is_es-returns known = grind_qf
+
+pub class-is_cs-returns : needs.class-is_cs-returns-goal
+unfolding specs.is_cs
+class-is_cs-returns known = grind_qf
+
+pub class-is_et-returns : needs.class-is_et-returns-goal
+unfolding specs.is_et
+class-is_et-returns known = grind_qf
+
+pub class-is_on-returns : needs.class-is_on-returns-goal
+unfolding specs.is_on
+class-is_on-returns known = grind_qf
+
+pub class-is_neutral-returns : needs.class-is_neutral-returns-goal
+unfolding specs.is_neutral
+class-is_neutral-returns known = grind_qf
+
+pub class-is_nsm-returns : needs.class-is_nsm-returns-goal
+unfolding specs.is_nsm
+class-is_nsm-returns known = grind_qf
+
+pub class-is_rightward-returns : needs.class-is_rightward-returns-goal
+unfolding specs.is_rightward
+class-is_rightward-returns known = grind_qf
+
+pub class-is_break-returns : needs.class-is_break-returns-goal
+unfolding specs.is_break
+class-is_break-returns known = grind_qf
+
+pub class-is_blank-returns : needs.class-is_blank-returns-goal
+unfolding specs.is_blank specs.is_removed
+class-is_blank-returns known = grind_qf
+
+pub explicit-next_level-returns : needs.explicit-next_level-returns-goal
+unfolding specs.next_level
+explicit-next_level-returns known = grind_qf
+
+pub explicit-override_by-returns : needs.explicit-override_by-returns-goal
+unfolding specs.override_by
+explicit-override_by-returns known = grind_qf
+
+pub explicit-overridden-returns : needs.explicit-overridden-returns-goal
+unfolding specs.overridden
+explicit-overridden-returns known = grind_qf
+
+pub explicit-is_formatting-returns : needs.explicit-is_formatting-returns-goal
+unfolding specs.step
+explicit-is_formatting-returns known = λ no _. grind_qf
+
+pub explicit-is_formatting-returns-clause-separates : needs.explicit-is_formatting-returns-clause-separates-goal
+unfolding specs.is_separator
+explicit-is_formatting-returns-clause-separates known = λ yes_it_is. grind_qf
+
+pub neutral-side-returns : needs.neutral-side-returns-goal
+unfolding specs.side specs.is_l
+neutral-side-returns known = grind_qf
+
+pub paragraph-level_by-returns : needs.paragraph-level_by-returns-goal
+unfolding specs.level_by
+paragraph-level_by-returns known = grind_qf
+
+pub paragraph-level_by-returns-clause-low : needs.paragraph-level_by-returns-clause-low-goal
+unfolding specs.level_by
+paragraph-level_by-returns-clause-low known = grind_qf
+
+pub paragraph-isolate_by-returns : needs.paragraph-isolate_by-returns-goal
+unfolding specs.isolate_by
+paragraph-isolate_by-returns known = grind_qf
+
+pub resolve-direction_of-returns : needs.resolve-direction_of-returns-goal
+unfolding specs.direction_of
+resolve-direction_of-returns known = grind
+
+pub resolve-implicit-returns : needs.resolve-implicit-returns-goal
+unfolding specs.implicit
+resolve-implicit-returns known = grind
+
+pub level-impl-Level-is_rtl-returns : needs.level-impl-Level-is_rtl-returns-goal
+unfolding specs.is_odd
+level-impl-Level-is_rtl-returns known = grind
+
+pub level-impl-Level-bidi_class-returns : needs.level-impl-Level-bidi_class-returns-goal
+unfolding specs.direction_of
+level-impl-Level-bidi_class-returns known = grind
+
+pub level-impl-Level-new_explicit_next_ltr-returns : needs.level-impl-Level-new_explicit_next_ltr-returns-goal
+unfolding specs.next_level
+level-impl-Level-new_explicit_next_ltr-returns known = grind
+
+pub level-impl-Level-new_explicit_next_rtl-returns : needs.level-impl-Level-new_explicit_next_rtl-returns-goal
+unfolding specs.next_level
+level-impl-Level-new_explicit_next_rtl-returns known = grind
+

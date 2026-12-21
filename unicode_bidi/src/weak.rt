@@ -1,0 +1,180 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Resolving weak types (W1 to W7), one rule after the other, for the types of one isolating run sequence.
+
+use crate::class::BidiClass::{self, *};
+use crate::class::{is_al, is_an, is_cs, is_en, is_es, is_et, is_initiator, is_l, is_nsm, is_pdi, is_strong};
+
+ghost { from native.List use replicate };
+ghost { from Rattle.unicode_bidi.specs.Laws use w1_new, w4_new };
+
+#[inline(always)]
+fn w1_type(previous: BidiClass, t: BidiClass) -> BidiClass
+    ensures { result ≡ w1_new previous t }
+{
+    if !is_nsm(t) {
+        t
+    } else if is_initiator(previous) || is_pdi(previous) {
+        ON
+    } else {
+        previous
+    }
+}
+
+pub(crate) fn w1(types: &mut Vec<BidiClass>, sos: BidiClass)
+    ensures { types.new ≡ specs.w1 sos types.old }
+{
+    let mut previous = sos;
+    let mut i = 0;
+    while i < types.len() {
+        previous = w1_type(previous, types[i]);
+        types[i] = previous;
+        i += 1;
+    }
+}
+
+/// The last strong type up to here, where `strong` is the one before `t`.
+#[inline(always)]
+fn last_strong(strong: BidiClass, t: BidiClass) -> BidiClass
+    ensures { result ≡ cond (specs.is_strong t) t strong }
+{
+    if is_strong(t) { t } else { strong }
+}
+
+#[inline(always)]
+fn w2_type(strong: BidiClass, t: BidiClass) -> BidiClass
+    ensures { result ≡ cond (specs.is_en t && specs.is_al strong) types.AN t }
+{
+    if is_en(t) && is_al(strong) { AN } else { t }
+}
+
+pub(crate) fn w2(types: &mut Vec<BidiClass>, sos: BidiClass)
+    ensures { types.new ≡ specs.w2 sos types.old }
+{
+    let mut strong = sos;
+    let mut i = 0;
+    while i < types.len() {
+        let t = types[i];
+        types[i] = w2_type(strong, t);
+        strong = last_strong(strong, t);
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn w3_type(t: BidiClass) -> BidiClass
+    ensures { result ≡ cond (specs.is_al t) types.R t }
+{
+    if is_al(t) { R } else { t }
+}
+
+pub(crate) fn w3(types: &mut Vec<BidiClass>)
+    ensures { types.new ≡ specs.w3 types.old }
+{
+    let mut i = 0;
+    while i < types.len() {
+        types[i] = w3_type(types[i]);
+        i += 1;
+    }
+}
+
+/// `next` is `ON` at the end, which is no number.
+#[inline(always)]
+fn w4_type(previous: BidiClass, t: BidiClass, next: BidiClass) -> BidiClass
+    ensures { result ≡ w4_new previous t (specs.is_en next) (specs.is_an next) }
+{
+    if (is_es(t) || is_cs(t)) && is_en(previous) && is_en(next) {
+        EN
+    } else if is_cs(t) && is_an(previous) && is_an(next) {
+        AN
+    } else {
+        t
+    }
+}
+
+pub(crate) fn w4(types: &mut Vec<BidiClass>, sos: BidiClass)
+    ensures { types.new ≡ specs.w4 sos types.old }
+{
+    let mut previous = sos;
+    let mut i = 0;
+    while i < types.len() {
+        let next = if i + 1 < types.len() { types[i + 1] } else { ON };
+        previous = w4_type(previous, types[i], next);
+        types[i] = previous;
+        i += 1;
+    }
+}
+
+pub(crate) fn w5(types: &mut Vec<BidiClass>, sos: BidiClass)
+    ensures { types.new ≡ specs.w5 sos types.old }
+{
+    let mut after_number = is_en(sos);
+    let mut i = 0;
+    while i < types.len() {
+        let t = types[i];
+        if !is_et(t) {
+            after_number = is_en(t);
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while end < types.len() && is_et(types[end]) {
+            end += 1;
+        }
+        if after_number || (end < types.len() && is_en(types[end])) {
+            fill(types, i, end, EN);
+            after_number = true;
+        }
+        i = end;
+    }
+}
+
+/// Gives all places from `start` up to `end` this type.
+pub(crate) fn fill(types: &mut Vec<BidiClass>, start: usize, end: usize, t: BidiClass)
+    requires { (start ≤ end) × (end ≤ length types.old) }
+    ensures { types.new ≡ take start types.old ++ (replicate (end - start) t ++ drop end types.old) }
+{
+    let mut i = start;
+    while i < end {
+        types[i] = t;
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn w6_type(t: BidiClass) -> BidiClass
+    ensures { result ≡ cond (specs.is_es t || specs.is_et t || specs.is_cs t) types.ON t }
+{
+    if is_es(t) || is_et(t) || is_cs(t) { ON } else { t }
+}
+
+pub(crate) fn w6(types: &mut Vec<BidiClass>)
+    ensures { types.new ≡ specs.w6 types.old }
+{
+    let mut i = 0;
+    while i < types.len() {
+        types[i] = w6_type(types[i]);
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn w7_type(strong: BidiClass, t: BidiClass) -> BidiClass
+    ensures { result ≡ cond (specs.is_en t && specs.is_l strong) types.L t }
+{
+    if is_en(t) && is_l(strong) { L } else { t }
+}
+
+pub(crate) fn w7(types: &mut Vec<BidiClass>, sos: BidiClass)
+    ensures { types.new ≡ specs.w7 sos types.old }
+{
+    let mut strong = sos;
+    let mut i = 0;
+    while i < types.len() {
+        let t = types[i];
+        types[i] = w7_type(strong, t);
+        strong = last_strong(strong, t);
+        i += 1;
+    }
+}

@@ -1,0 +1,59 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.example.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsRange
+from Rattle.std.specs use IsOwnerOf, contents
+from Rattle.std.types use borrow-cow-Cow as Cow
+from RattleGenerated.Prelude use List, None, length, take, ℕ, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-none, take-length
+from std.List use Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub shown-reorder_line-requires-clause-line : needs.shown-reorder_line-requires-clause-line-goal
+shown-reorder_line-requires-clause-line known =
+    let end = known.len.ensures.value in
+    let same = ap (λ it. length it.now) known.new-info.ensures.text in
+    (omega, (omega, λ _ over _ _. absurd (omega only over)), (omega only (end, same), λ byte _ found _.
+      let past : get_elem? known.new-info.result.text.now known.len.result ≡ None =
+        get_elem?-eq-none known.new-info.result.text.now (omega only (end, same)) in
+      absurd (grind only (past, found))))
+
+owner_is : (line : Cow (RefValue (List ℕ)) (List ℕ)) (owner : List ℕ) → IsOwnerOf (λ it owned. owned ≡ it.now) line owner
+    → owner ≡ contents line
+owner_is (Cow.Borrowed _) _ is = is
+owner_is (Cow.Owned _) _ is = is
+
+-- `reorder_line` gives the same characters in another order, and the line is the whole text.
+pub shown-returns : needs.shown-returns-goal
+shown-returns known =
+    let done = known.reorder_line.ensures.permutes in
+    let text = known.args.text.now in
+    let line : take known.len.result known.new-info.result.text.now ≡ text =
+      ap (λ it. take known.len.result it.now) known.new-info.ensures.text ∙ ap (λ it. take it text) known.len.ensures.value
+      ∙ take-length text in
+    (done.0, owner_is known.reorder_line.result known.into_owned.result known.into_owned.ensures.value ∙ done.1, subst (λ it. Perm (characters_of it) done.0) line done.2)
+
+-- The paragraphs of a text are ranges of it.
+pub main-assert!reorder_line-requires-clause-line : needs.main-assert!reorder_line-requires-clause-line-goal
+main-assert!reorder_line-requires-clause-line known =
+    subst (λ it. IsRange it.now known.element-value.value.range.start known.element-value.value.range.end) (sym known.new-info.ensures.text)
+      (known.new-info.ensures.ranges 0 known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref-first.ensures.value) ∙ known.element-value.is))
+
+pub main-assert!reorder_line-2-requires-clause-line : needs.main-assert!reorder_line-2-requires-clause-line-goal
+main-assert!reorder_line-2-requires-clause-line known =
+    subst (λ it. IsRange it.now known.element-value-2.value.range.start known.element-value-2.value.range.end) (sym known.new-info.ensures.text)
+      (known.new-info.ensures.ranges 1 known.element-value-2.value (ap (λ it. get_elem? it 1) (sym known.deref-second.ensures.value) ∙ known.element-value-2.is))
+
+pub main-visual_runs-levels-requires-clause-line : needs.main-visual_runs-levels-requires-clause-line-goal
+main-visual_runs-levels-requires-clause-line known =
+    let is = known.new-info.ensures.ranges 0 known.element-value.value (ap (λ it. get_elem? it 0) (sym known.deref-first.ensures.value) ∙ known.element-value.is) in
+    (is.0, omega only (is.2.0, known.new-info.ensures.sizes))

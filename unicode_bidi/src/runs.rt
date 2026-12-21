@@ -1,0 +1,67 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Level runs (BD7) and how they make isolating run sequences (BD13).
+
+use crate::class::{bidi_class, is_initiator, is_pdi};
+use crate::explicit::Kept;
+
+ghost { from Rattle.unicode_bidi.specs.Runs use next_from, starts_from };
+
+/// Stands for no run.
+pub(crate) const NO_RUN: usize = 0xFFFF_FFFF_FFFF_FFFF;
+
+/// Where each level run starts, and at the end, where the last one ends.
+pub(crate) fn run_starts(units: &[Kept]) -> Vec<usize>
+    ensures { result ≡ starts_from 0 (specs.level_runs units.now) }
+{
+    let mut starts = Vec::new();
+    starts.push(0);
+    let mut i = 1;
+    while i < units.len() {
+        if units[i].level != units[i - 1].level {
+            starts.push(i);
+        }
+        i += 1;
+    }
+    if units.len() > 0 {
+        starts.push(units.len());
+    }
+    starts
+}
+
+/// The next run of each run in its isolating run sequence, or `NO_RUN`.
+///
+/// This goes from the end to the start. `pending` has the PDIs that match no isolate initiator so far, with the run that
+/// each of them starts, if it starts one.
+pub(crate) fn next_runs(units: &[Kept], starts: &[usize]) -> Vec<usize>
+    requires { starts.now ≡ starts_from 0 (specs.level_runs units.now) }
+    ensures { result ≡ next_from (specs.level_runs units.now) 0 (length (specs.level_runs units.now)) }
+{
+    let count = starts.len() - 1;
+    let mut next = vec![NO_RUN; count];
+    let mut pending: Vec<usize> = Vec::new();
+    let mut k = count;
+    while k > 0 {
+        k -= 1;
+        let start = starts[k];
+        let end = starts[k + 1];
+        let mut i = end;
+        while i > start {
+            i -= 1;
+            let t = bidi_class(units[i].c);
+            if is_initiator(t) {
+                let run = match pending.pop() {
+                    Some(run) => run,
+                    None => NO_RUN,
+                };
+                if i + 1 == end {
+                    next[k] = run;
+                }
+            } else if is_pdi(t) {
+                pending.push(if i == start { k } else { NO_RUN });
+            }
+        }
+    }
+    next
+}

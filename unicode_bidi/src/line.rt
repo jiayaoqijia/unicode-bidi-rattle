@@ -1,0 +1,167 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reordering the resolved levels of one line (L1 and L2).
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use crate::class::{BidiClass, is_blank, is_break, is_removed};
+use crate::level::{Level, has_rtl};
+use crate::text::decode;
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Str use IsRange };
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+ghost { from Rattle.std.specs use contents };
+ghost { from native.List use get_or };
+ghost { from std.List use Perm };
+
+/// L1, for a line whose classes and levels these are.
+pub(crate) fn reset_levels(types: &[BidiClass], levels: &mut [Level], para: Level)
+    requires { length types.now ≡ length levels.old }
+    ensures { levels.new ≡ specs.l1 para para types.now levels.old }
+{
+    let mut previous = para;
+    let mut i = 0;
+    while i < types.len() {
+        let t = types[i];
+        if is_break(t) {
+            levels[i] = para;
+            previous = para;
+            i += 1;
+        } else if is_blank(t) {
+            let mut end = i + 1;
+            while end < types.len() && is_blank(types[end]) {
+                end += 1;
+            }
+            let resets = end == types.len() || is_break(types[end]);
+            while i < end {
+                if resets {
+                    previous = para;
+                } else if !is_removed(types[i]) {
+                    previous = levels[i];
+                }
+                levels[i] = previous;
+                i += 1;
+            }
+        } else {
+            previous = levels[i];
+            i += 1;
+        }
+    }
+}
+
+/// L2: the places of the levels in visual order.
+pub(crate) fn reorder_visual(levels: &[Level]) -> Vec<usize>
+    ensures { result ≡ specs.visual_order levels.now }
+    ensures below { specs.AllBelow (length levels.now) result }
+    ensures permutes { Perm (specs.count_from 0 (length levels.now)) result }
+{
+    let mut order = Vec::with_capacity(levels.len());
+    let mut high = 0;
+    let mut low = 0xFF;
+    let mut i = 0;
+    while i < levels.len() {
+        let level = levels[i].number();
+        order.push(i);
+        if level > high {
+            high = level;
+        }
+        if level % 2 == 1 && level < low {
+            low = level;
+        }
+        i += 1;
+    }
+    while low <= high {
+        reverse_from(&mut order, levels, high);
+        high -= 1;
+    }
+    order
+}
+
+/// One pass of L2: reverses each contiguous sequence of places at this level or higher.
+fn reverse_from(order: &mut Vec<usize>, levels: &[Level], at_least: u8)
+    requires { specs.AllBelow (length levels.now) order.old }
+    ensures { order.new ≡ specs.reverse_from (λ place. get_or levels.now place 0) at_least [] order.old }
+{
+    let mut i = 0;
+    while i < order.len() {
+        if levels[order[i]].number() < at_least {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < order.len() && levels[order[i]].number() >= at_least {
+            i += 1;
+        }
+        order[start..i].reverse();
+    }
+}
+
+/// The level runs of a line in visual order. `levels` are those of the whole text after L1.
+pub(crate) fn visual_runs(levels: &[Level], start: usize, end: usize) -> Vec<Range<usize>>
+    requires { (start ≤ end) × (end ≤ length levels.now) }
+    ensures { specs.ends result ≡ specs.visual_runs start (specs.part start end levels.now) }
+{
+    let mut starts = Vec::new();
+    let mut run_levels = Vec::new();
+    let mut i = start;
+    while i < end {
+        if i == start || levels[i].number() != levels[i - 1].number() {
+            starts.push(i);
+            run_levels.push(levels[i]);
+        }
+        i += 1;
+    }
+    let order = reorder_visual(&run_levels);
+    let mut runs = Vec::with_capacity(order.len());
+    for &k in &order {
+        let to = if k + 1 < starts.len() { starts[k + 1] } else { end };
+        runs.push(starts[k]..to);
+    }
+    runs
+}
+
+/// The level of each character, where `levels` has one for each byte.
+pub(crate) fn per_char(text: &str, levels: &[Level]) -> Vec<Level>
+    requires { length text.now ≤ length levels.now }
+    ensures done { result ≡ specs.at_characters (characters_of text.now) levels.now }
+    ensures whole { encode_all (characters_of text.now) ≡ text.now }
+{
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    for c in text.chars() {
+        out.push(levels[at]);
+        at += c.len_utf8();
+    }
+    out
+}
+
+/// The text of a line in display order. `levels` are those of the whole text after L1.
+pub(crate) fn reorder_line<'a>(text: &'a str, levels: &[Level], start: usize, end: usize) -> Cow<'a, str>
+    requires line { IsRange text.now start end }
+    requires same { length levels.now ≡ length text.now }
+    ensures {
+        let chars = characters_of (specs.part start end text.now) in
+        contents result
+          ≡ encode_all (specs.reordered (specs.paired chars (specs.at_characters chars (specs.part start end levels.now))))
+    }
+    ensures permutes {
+        (shown : List ℕ) × (contents result ≡ encode_all shown) × Perm (characters_of (specs.part start end text.now)) shown
+    }
+{
+    let line = &text[start..end];
+    let levels = per_char(line, &levels[start..end]);
+    if !has_rtl(&levels) {
+        return Cow::Borrowed(line);
+    }
+    let chars = decode(line);
+    let order = reorder_visual(&levels);
+    let mut out = String::with_capacity(line.len());
+    for &place in &order {
+        out.push(chars[place]);
+    }
+    Cow::Owned(out)
+}

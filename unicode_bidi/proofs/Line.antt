@@ -1,0 +1,1040 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- L1 and L2 for a line.
+from RattleGenerated.Prelude use ThisTarget
+mod Line {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters, length-encode_all
+from Rattle.core.specs.Text.Str use IsRange
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes, encode, encode_all
+use Rattle.unicode_bidi.types as types
+from Rattle.unicode_bidi.crate.proofs.Lists use done_as_is, pass_on, passed, reverse_push
+from Rattle.unicode_bidi.crate.proofs.Ordering use
+    Linked, Run, at_blank, at_break, at_dropped, at_other, below_at, blank_more, by_places, characters_length, ends_after, ends_at, ends_there,
+    ends_with, first_run, get_mapped, in_place, l1_goes_on, l1_length, l1_new, l1_nothing, l2_places, linked, map_twice, none_left, order_is,
+    other_level, part_length, pass_below, pass_ends, pass_holds, pass_keeps, pass_permutes, pass_stops, passes_done,
+    passes_step, places_below, reordered_even, reordered_is, reordered_permutes, same_level
+from Rattle.unicode_bidi.crate.proofs.Texts {𝓁} use at_most, first_of
+from Rattle.unicode_bidi.specs use AllBelow, AtMost
+from Rattle.unicode_bidi.specs.Laws use Blank, highest_of, later, lowest, runs_left
+from Rattle.unicode_bidi.specs.Tables use split
+from std.List use Perm
+use std.List.Perm
+from std.Option use none, some
+from std.Path use fun_ext
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, map-append, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- L1
+
+pub line-reset_levels-loop-end-init : needs.line-reset_levels-loop-end-init-goal
+line-reset_levels-loop-end-init known =
+    let kinds = known.args.types.now in
+    let i = known.loop-i.i in
+    let one : known.end.result - i ≡ 1 = omega only known.end.is in
+    (
+      omega only known.end.is, omega only (known.loop-i-test.is, known.len.ensures.value, known.end.is),
+      subst (λ it. Blank it (drop i kinds)) (sym one)
+        (subst (Blank 1) (sym (drop_at kinds i known.element-types.is))
+          (sym known.is_blank.ensures.value ∙ known.if-is_blank.is, tt))
+    )
+
+pub line-reset_levels-loop-end-preserved : needs.line-reset_levels-loop-end-preserved-goal
+line-reset_levels-loop-end-preserved known =
+    let kinds = known.args.types.now in
+    let i = known.loop-i.i in
+    let end = known.loop-end.end in
+    let given = known.loop-end.invariant in
+    let next : suc (end - i) ≡ known.end-2.result - i = omega only (known.end-2.is, given.0) in
+    let there : get_elem? (drop i kinds) (end - i) ≡ Some known.element-types-2.value =
+      at_dropped kinds i (end - i) ∙ ap (get_elem? kinds) {x = i + (end - i)} {y = end} (omega only given.0) ∙ known.element-types-2.is in
+    (
+      omega only (known.end-2.is, given.0), omega only (known.if-end-len.is, known.len-then-is_blank.ensures.value, known.end-2.is),
+      subst (λ it. Blank it (drop i kinds)) next
+        (blank_more (end - i) (drop i kinds) given.2 there (sym known.is_blank-then-end-len.ensures.value ∙ known.if-is_blank-then-end-len.is))
+    )
+
+pub line-reset_levels-loop-i-then-is_blank-init : needs.line-reset_levels-loop-i-then-is_blank-init-goal
+line-reset_levels-loop-i-then-is_blank-init known =
+    let kinds = known.args.types.now in
+    let end = known.loop-end.end in
+    let given = known.loop-end.invariant in
+    let resets = known.after-if-end-len-then-is_blank.resets in
+    let at : (t : types.class-BidiClass) → get_elem? kinds end ≡ Some t → specs.is_blank t ≡ false
+        → specs.ends_blank (drop end kinds) ≡ specs.is_break t =
+      λ t found solid. ap specs.ends_blank (drop_at kinds end found) ∙ ends_at t (drop (suc end) kinds) solid in
+    let solid : (t : types.class-BidiClass) → get_elem? kinds end ≡ Some t → specs.is_blank t ≡ false =
+      λ t found.
+        elim known.not-then-end-len.branch [
+          inl over ↦ absurd (omega only (over.if-end-len.is, known.len-then-is_blank.ensures.value, at_bound kinds end found))
+        | inr way ↦
+            let same : t ≡ way.element-types-2.value = let both = sym found ∙ way.element-types-2.is in grind only both in
+            ap specs.is_blank same ∙ sym way.is_blank-then-end-len.ensures.value ∙ way.if-is_blank-then-end-len.is
+        ] in
+    let resets_is : resets ≡ specs.ends_blank (drop end kinds) =
+      elim known.after-if-end-len-then-is_blank.branch [
+        inl way ↦
+          way.resets-is
+          ∙ sym
+              (elim way.after-if-end-len-then-is_blank-2.branch [
+                inl over ↦
+                  ap specs.ends_blank (drop_of_length-le kinds {i = end} (omega only (over.if-end-len-then-is_blank.is, known.len-then-is_blank-2.ensures.value)))
+                  ∙ ends_there kinds
+              | inr stops ↦
+                  let t = stops.element-types-2.value in
+                  at t stops.element-types-2.is (solid t stops.element-types-2.is) ∙ sym stops.is_break-else-end-len.ensures.value
+                  ∙ stops.if-is_break-else-end-len.is
+              ])
+      | inr way ↦
+          let t = way.element-types-2.value in
+          way.resets-is
+          ∙ sym
+              (at t way.element-types-2.is (solid t way.element-types-2.is) ∙ sym way.is_break-else-end-len.ensures.value
+              ∙ way.if-is_break-else-end-len.is)
+      ] in
+    (
+      omega only given.0, given.1, known.loop-i.invariant.1, given.2, resets_is, known.loop-i.invariant.2
+    )
+
+pub line-reset_levels-loop-i-then-is_blank-preserved : needs.line-reset_levels-loop-i-then-is_blank-preserved-goal
+line-reset_levels-loop-i-then-is_blank-preserved known =
+    let kinds = known.args.types.now in
+    let para = known.args.para in
+    let i = known.loop-i-then-is_blank.i in
+    let end = known.loop-end.end in
+    let levels = known.loop-i-then-is_blank.levels in
+    let previous = known.loop-i-then-is_blank.previous in
+    let level = known.element-levels.value in
+    let new = known.if-resets.previous in
+    let resets = known.after-if-end-len-then-is_blank.resets in
+    let given = known.loop-i-then-is_blank.invariant in
+    let found = has_some kinds i (omega only (given.0, given.1, known.loop-i-then-is_blank-test.is)) in
+    let t = found.0 in
+    let rest = drop (suc i) kinds in
+    let left : drop i kinds ≡ t ∷ rest = drop_at kinds i found.1 in
+    let count : end - i ≡ suc (end - known.i.result) = omega only (known.i.is, known.loop-i-then-is_blank-test.is) in
+    let blanks : (specs.is_blank t ≡ true) × Blank (end - known.i.result) rest =
+      subst (Blank (suc (end - known.i.result))) left (subst (λ it. Blank it (drop i kinds)) count given.3) in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let resets_is : resets ≡ specs.ends_blank rest =
+      given.4
+      ∙ sym (ends_after (end - known.i.result) rest blanks.1
+        ∙ ap specs.ends_blank (drop-drop (end - known.i.result) (suc i) kinds)
+        ∙ ap (λ it. specs.ends_blank (drop it kinds)) (let same : suc i + (end - known.i.result) ≡ end = omega only (known.i.is, known.loop-i-then-is_blank-test.is) in same)) in
+    let same_kind : (s : types.class-BidiClass) → get_elem? kinds i ≡ Some s → t ≡ s = λ s other. let both = sym found.1 ∙ other in grind only both in
+    let new_is : new ≡ l1_new para previous level t rest =
+      elim known.if-resets.branch [
+        inl way ↦ way.previous-is ∙ sym (ap (λ it. cond it para (cond (specs.is_removed t) previous level)) way.if-resets.is)
+      | inr way ↦
+          way.previous-is
+          ∙ elim way.if-not-is_removed.branch [
+              inl kept ↦
+                let same : kept.element-levels.value ≡ level = grind only (kept.element-levels.is, known.element-levels.is) in
+                let removed : specs.is_removed t ≡ false =
+                  ap specs.is_removed (same_kind way.element-types-2.value way.element-types-2.is) ∙ sym way.is_removed.ensures.value ∙ kept.if-not-is_removed.is in
+                kept.previous-is ∙ same
+                ∙ sym (ap (λ it. cond it previous level) removed)
+            | inr gone ↦
+                let removed : specs.is_removed t ≡ true =
+                  ap specs.is_removed (same_kind way.element-types-2.value way.element-types-2.is) ∙ sym way.is_removed.ensures.value ∙ gone.if-not-is_removed.is in
+                gone.previous-is
+                ∙ sym (ap (λ it. cond it previous level) removed)
+            ]
+          ∙ sym (ap (λ it. cond it para (cond (specs.is_removed t) previous level)) way.if-resets.is)
+      ]
+      ∙ at_blank para previous level t rest resets blanks.0 resets_is in
+    let on =
+      pass_on levels (set levels i new) i known.i.result level new (specs.l1 para para kinds known.args.levels.old)
+        (specs.l1 para previous (drop i kinds)) (specs.l1 para new rest) known.element-levels.is known.i.is refl given.5
+        (l1_goes_on para previous level new t kinds rest (drop (suc i) levels) i left new_is) in
+    (
+      omega only (known.i.is, known.loop-i-then-is_blank-test.is), given.1, length-set levels i new ∙ given.2,
+      subst (λ it. Blank (end - known.i.result) (drop it kinds)) next blanks.1, given.4,
+      on.1 ∙ ap (λ it. take known.i.result (set levels i new) ++ specs.l1 para new (drop it kinds) (drop known.i.result (set levels i new))) next
+    )
+
+pub line-reset_levels-loop-i-preserved : needs.line-reset_levels-loop-i-preserved-goal
+line-reset_levels-loop-i-preserved known =
+    let kinds = known.args.types.now in
+    let para = known.args.para in
+    let i = known.loop-i.i in
+    let levels = known.loop-i.levels in
+    let previous = known.loop-i.previous in
+    let given = known.loop-i.invariant in
+    let now = known.if-is_break in
+    let t = known.element-types.value in
+    let rest = drop (suc i) kinds in
+    let left : drop i kinds ≡ t ∷ rest = drop_at kinds i known.element-types.is in
+    let all = specs.l1 para para kinds known.args.levels.old in
+    let State = λ (i : ℕ) (levels : List ℕ) (previous : ℕ).
+      (i ≤ length kinds) × (length levels ≡ length kinds)
+      × (all ≡ take i levels ++ specs.l1 para previous (drop i kinds) (drop i levels)) in
+    let step : (level new next : ℕ) (after : List ℕ) → get_elem? levels i ≡ Some level → next ≡ i + 1 → after ≡ set levels i new
+        → new ≡ l1_new para previous level t rest → State next after new =
+      λ level new next after found next_is after_is new_is.
+        let on =
+          pass_on levels after i next level new all (specs.l1 para previous (drop i kinds)) (specs.l1 para new rest) found next_is
+            after_is given.2 (l1_goes_on para previous level new t kinds rest (drop (suc i) levels) i left new_is) in
+        let size : length after ≡ length kinds = ap length after_is ∙ length-set levels i new ∙ given.1 in
+        (
+          omega only (on.0, size), size,
+          on.1 ∙ ap (λ it. take next after ++ specs.l1 para new (drop it kinds) (drop next after)) (let same : suc i ≡ next = omega only next_is in same)
+        ) in
+    elim now.branch [
+      inl way ↦
+        subst (λ it. State it now.levels now.previous) (sym way.i-is)
+          (subst (State way.i.result now.levels) (sym way.previous-is)
+            (step way.element-levels.value para way.i.result now.levels way.element-levels.is way.i.is way.levels-is
+              (at_break para previous way.element-levels.value t rest (sym known.is_break.ensures.value ∙ way.if-is_break.is))))
+    | inr way ↦
+        let inner = way.if-is_blank in
+        let solid = sym known.is_break.ensures.value ∙ way.if-is_break.is in
+        let both : State inner.i inner.levels inner.previous =
+          elim inner.branch [
+            inl blank ↦
+              let given = blank.loop-i-then-is_blank.invariant in
+              subst (λ it. State it inner.levels inner.previous) (sym blank.i-is)
+                (subst (State blank.loop-i-then-is_blank.i inner.levels) (sym blank.previous-is)
+                  (subst (λ it. State blank.loop-i-then-is_blank.i it blank.loop-i-then-is_blank.previous) (sym blank.levels-is)
+                    (omega only (given.0, given.1), given.2, given.5)))
+          | inr other ↦
+              let level = other.element-levels.value in
+              subst (λ it. State it inner.levels inner.previous) (sym other.i-is)
+                (subst (State other.i.result inner.levels) (sym other.previous-is)
+                  (step level level other.i.result inner.levels other.element-levels.is other.i.is
+                    (other.levels-is ∙ sym (set_same levels i other.element-levels.is))
+                    (at_other para previous level t rest solid (sym way.is_blank.ensures.value ∙ other.if-is_blank.is))))
+          ] in
+        subst (λ it. State it now.levels now.previous) (sym way.i-is)
+          (subst (State inner.i now.levels) (sym way.previous-is)
+            (subst (λ it. State inner.i it inner.previous) (sym way.levels-is) both))
+    ]
+  where
+    set_same : (list : List ℕ) (i : ℕ) {value : ℕ} → get_elem? list i ≡ Some value → set list i value ≡ list
+    set_same [] _ _ = refl
+    set_same (a ∷ list) zero {value = value} found = let same : value ≡ a = grind only found in ap (λ it. it ∷ list) same
+    set_same (a ∷ list) (suc i) found = ap (λ it. a ∷ it) (set_same list i found)
+
+pub line-reset_levels-returns : needs.line-reset_levels-returns-goal
+line-reset_levels-returns known =
+    let kinds = known.args.types.now in
+    let i = known.loop-i.i in
+    let given = known.loop-i.invariant in
+    let nothing : drop i kinds ≡ [] =
+      drop_of_length-le kinds {i = i} (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    known.end-levels
+    ∙ passed known.loop-i.levels i known.len.result (specs.l1 known.args.para known.args.para kinds known.args.levels.old)
+        (specs.l1 known.args.para known.loop-i.previous (drop i kinds)) known.loop-i-test.is
+        (known.len.ensures.value ∙ sym given.1) given.2
+        (ap (λ it. specs.l1 known.args.para known.loop-i.previous it []) nothing ∙ l1_nothing known.args.para known.loop-i.previous)
+
+-- ---- One pass of L2
+
+level_there : (levels : List ℕ) (place : ℕ) {level : ℕ} → get_elem? levels place ≡ Some level → get_or levels place 0 ≡ level
+level_there [] _ found = absurd (grind only found)
+level_there (a ∷ _) zero {level = level} found = let same : a ≡ level = grind only found in same
+level_there (_ ∷ levels) (suc place) found = level_there levels place found
+
+short_front : {A : Type 0} (list : List A) (n : ℕ) → length (take n list) ≤ n
+short_front _ zero = omega
+short_front [] (suc _) = omega
+short_front (_ ∷ list) (suc n) = omega only (short_front list n)
+
+pub take_shorter : {A : Type 0} (list : List A) (i j : ℕ) → i ≤ j → take i (take j list) ≡ take i list
+take_shorter _ zero _ _ = refl
+take_shorter _ (suc _) zero less = absurd (omega only less)
+take_shorter [] (suc _) (suc _) _ = refl
+take_shorter (a ∷ list) (suc i) (suc j) less = ap (λ it. a ∷ it) (take_shorter list i j (omega only less))
+
+front_more : {A : Type 0} (list : List A) (i : ℕ) {a : A} → get_elem? list i ≡ Some a → take (suc i) list ≡ take i list ++ [ a ]
+front_more list i found = sym (append-nil (take (suc i) list)) ∙ done_as_is list i [] found
+
+part_more : {A : Type 0} (list : List A) (i j : ℕ) {a : A} → i ≤ j → get_elem? list j ≡ Some a
+    → specs.part i (suc j) list ≡ specs.part i j list ++ [ a ]
+part_more {A = A} list i j {a = a} order found =
+    ap (drop i) (front_more list j found)
+    ∙ drop_front (take j list) [ a ] i (omega only (order, length-take_of_le j list (omega only (at_bound list j found))))
+  where
+    drop_front : (xs ys : List A) (i : ℕ) → i ≤ length xs → drop i (xs ++ ys) ≡ drop i xs ++ ys
+    drop_front _ _ zero _ = refl
+    drop_front [] _ (suc _) short = absurd (omega only short)
+    drop_front (_ ∷ xs) ys (suc i) short = drop_front xs ys i (omega only short)
+
+below_all : (end : ℕ) (xs ys : List ℕ) → AllBelow end xs → AllBelow end ys → AllBelow end (xs ++ ys)
+below_all _ [] _ _ all = all
+below_all end (_ ∷ xs) ys all more = (all.0, below_all end xs ys all.1 more)
+
+below_front : (end : ℕ) (list : List ℕ) (i : ℕ) → AllBelow end list → AllBelow end (take i list)
+below_front _ _ zero _ = tt
+below_front _ [] (suc _) _ = tt
+below_front end (_ ∷ list) (suc i) all = (all.0, below_front end list i all.1)
+
+below_back : (end : ℕ) (list : List ℕ) (i : ℕ) → AllBelow end list → AllBelow end (drop i list)
+below_back _ _ zero all = all
+below_back _ [] (suc _) _ = tt
+below_back end (_ ∷ list) (suc i) all = below_back end list i all.1
+
+below_reversed : (end : ℕ) (list : List ℕ) → AllBelow end list → AllBelow end (reverse list)
+below_reversed _ [] _ = tt
+below_reversed end (a ∷ list) all =
+    subst (AllBelow end) (sym (reverse-cons a list)) (below_all end (reverse list) [ a ] (below_reversed end list all.1) (all.0, tt))
+
+pub line-reverse_from-in_bounds-levels : needs.line-reverse_from-in_bounds-levels-goal
+line-reverse_from-in_bounds-levels known =
+    below_at (length known.args.levels.now) known.loop-i.order known.loop-i.i known.loop-i.invariant.1
+      (ap (λ it. get_elem? it known.loop-i.i) (sym known.deref.ensures.value) ∙ known.element-value.is)
+
+pub line-reverse_from-in_bounds-levels-2 : needs.line-reverse_from-in_bounds-levels-2-goal
+line-reverse_from-in_bounds-levels-2 known =
+    below_at (length known.args.levels.now) known.loop-i.order known.loop-i-2.i known.loop-i.invariant.1
+      (ap (λ it. get_elem? it known.loop-i-2.i) (sym known.deref-then-i-len.ensures.value) ∙ known.element-value-2.is)
+
+pub line-reverse_from-loop-i-preserved : needs.line-reverse_from-loop-i-preserved-goal
+line-reverse_from-loop-i-preserved known =
+    let order = known.loop-i.order in
+    let levels = known.args.levels.now in
+    let least = known.args.at_least in
+    let i = known.loop-i.i in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let given = known.loop-i.invariant in
+    let a = known.element-value.value in
+    let found : get_elem? order i ≡ Some a = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let low : at a < least =
+      omega only (level_there levels a known.element-levels.is, known.number.ensures.value, known.if-number-at_least.is) in
+    let rest = drop (suc i) order in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    (
+      omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is), given.1, given.2,
+      given.3 ∙ ap (λ it. take i order ++ specs.reverse_from at least [] it) (drop_at order i found)
+      ∙ ap (λ it. take i order ++ it) (pass_below at least a rest low)
+      ∙ sym (done_as_is order i (specs.reverse_from at least [] rest) found)
+      ∙ ap (λ it. take it order ++ specs.reverse_from at least [] (drop it order)) next
+    )
+
+pub line-reverse_from-loop-i-2-init : needs.line-reverse_from-loop-i-2-init-goal
+line-reverse_from-loop-i-2-init known =
+    let order = known.loop-i.order in
+    let levels = known.args.levels.now in
+    let least = known.args.at_least in
+    let i = known.loop-i.i in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let given = known.loop-i.invariant in
+    let a = known.element-value.value in
+    let found : get_elem? order i ≡ Some a = ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let high : least ≤ at a =
+      omega only (level_there levels a known.element-levels.is, known.number.ensures.value, known.if-number-at_least.is) in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let one : specs.part i (suc i) order ≡ [ a ] =
+      drop_at (take (suc i) order) i (at_take order (suc i) i omega ∙ found)
+      ∙ ap (λ it. a ∷ it) (drop_of_length-le (take (suc i) order) {i = suc i} (short_front order (suc i))) in
+    (
+      omega only known.i.is, omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+      ap (specs.reverse_from at least []) (drop_at order i found) ∙ pass_holds at least [] a (drop (suc i) order) high
+      ∙ sym (ap (λ it. specs.reverse_from at least (reverse it) (drop (suc i) order)) one)
+      ∙ ap (λ it. specs.reverse_from at least (reverse (specs.part i it order)) (drop it order)) next
+    )
+
+pub line-reverse_from-loop-i-2-preserved : needs.line-reverse_from-loop-i-2-preserved-goal
+line-reverse_from-loop-i-2-preserved known =
+    let order = known.loop-i.order in
+    let levels = known.args.levels.now in
+    let least = known.args.at_least in
+    let i = known.loop-i.i in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let given = known.loop-i.invariant in
+    let j = known.loop-i-2.i in
+    let inner = known.loop-i-2.invariant in
+    let a = known.element-value-2.value in
+    let found : get_elem? order j ≡ Some a =
+      ap (λ it. get_elem? it j) (sym known.deref-then-i-len.ensures.value) ∙ known.element-value-2.is in
+    let high : least ≤ at a =
+      omega only (level_there levels a known.element-levels-2.is, known.number-then-i-len.ensures.value, known.if-number-at_least-then-i-len.is) in
+    let next : suc j ≡ known.i-2.result = omega only known.i-2.is in
+    (
+      omega only (inner.0, known.i-2.is), omega only (known.if-i-len.is, known.len-2.ensures.value, known.i-2.is),
+      inner.2 ∙ ap (specs.reverse_from at least (reverse (specs.part i j order))) (drop_at order j found)
+      ∙ pass_holds at least (reverse (specs.part i j order)) a (drop (suc j) order) high
+      ∙ sym (ap (λ it. specs.reverse_from at least it (drop (suc j) order))
+          (ap reverse (part_more order i j (omega only inner.0) found) ∙ reverse_push (specs.part i j order) a))
+      ∙ ap (λ it. specs.reverse_from at least (reverse (specs.part i it order)) (drop it order)) next
+    )
+
+pub line-reverse_from-loop-i-preserved-2 : needs.line-reverse_from-loop-i-preserved-2-goal
+line-reverse_from-loop-i-preserved-2 known =
+    let order = known.loop-i.order in
+    let levels = known.args.levels.now in
+    let least = known.args.at_least in
+    let i = known.loop-i.i in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let given = known.loop-i.invariant in
+    let j = known.loop-i-2.i in
+    let inner = known.loop-i-2.invariant in
+    let new = known.borrow-deref_mut.new in
+    let held = reverse (specs.part i j order) in
+    let fits : j ≤ length order = inner.1 in
+    let piece : known.index.result.new ≡ held =
+      known.reverse.ensures.value ∙ ap reverse (known.index.ensures.value.0 ∙ ap (specs.part i j) known.deref_mut.ensures.before) in
+    let new_is : new ≡ (take i order ++ held) ++ drop j order =
+      sym known.deref_mut.ensures.after ∙ known.index.ensures.value.1
+      ∙ ap (λ it. (take i (take j it) ++ known.index.result.new) ++ drop j it) known.deref_mut.ensures.before
+      ∙ ap (λ it. (take i (take j order) ++ it) ++ drop j order) piece
+      ∙ ap (λ it. (it ++ held) ++ drop j order) (take_shorter order i j (omega only inner.0)) in
+    let front : length (take i order ++ held) ≡ j =
+      omega only (
+        length-append (take i order) held, length-take_of_le i order (omega only (inner.0, fits)), length-reverse (specs.part i j order),
+        part_length order i j fits, inner.0) in
+    let done : take j new ≡ take i order ++ held =
+      ap (take j) new_is ∙ ap (λ it. take it ((take i order ++ held) ++ drop j order)) (sym front) ∙ take_left (take i order ++ held) (drop j order) in
+    let left : drop j new ≡ drop j order =
+      ap (drop j) new_is ∙ ap (λ it. drop it ((take i order ++ held) ++ drop j order)) (sym front) ∙ drop_left (take i order ++ held) (drop j order) in
+    let size : length new ≡ length order =
+      omega only (ap length new_is, length-append (take i order ++ held) (drop j order), front, length-drop j order, fits) in
+    let stops : specs.reverse_from at least held (drop j order) ≡ held ++ specs.reverse_from at least [] (drop j order) =
+      elim known.not-then-i-len.branch [
+        inl over ↦
+          let nothing : drop j order ≡ [] = drop_of_length-le order {i = j} (omega only (over.if-i-len.is, known.len-2.ensures.value)) in
+          ap (specs.reverse_from at least held) nothing ∙ pass_ends at least held ∙ sym (append-nil held)
+          ∙ ap (λ it. held ++ it) (sym (pass_ends at least []))
+          ∙ ap (λ it. held ++ specs.reverse_from at least [] it) (sym nothing)
+      | inr way ↦
+          let a = way.element-value-2.value in
+          let found : get_elem? order j ≡ Some a =
+            ap (λ it. get_elem? it j) (sym way.deref-then-i-len.ensures.value) ∙ way.element-value-2.is in
+          let low : at a < least =
+            omega only (level_there levels a way.element-levels-2.is, way.number-then-i-len.ensures.value, way.if-number-at_least-then-i-len.is) in
+          ap (specs.reverse_from at least held) (drop_at order j found) ∙ pass_stops at least held a (drop (suc j) order) low
+          ∙ ap (λ it. held ++ specs.reverse_from at least [] it) (sym (drop_at order j found))
+      ] in
+    (
+      omega only (size, fits),
+      subst (AllBelow (length levels)) (sym new_is)
+        (below_all (length levels) (take i order ++ held) (drop j order)
+          (below_all (length levels) (take i order) held (below_front (length levels) order i given.1)
+            (below_reversed (length levels) (specs.part i j order) (below_back (length levels) (take j order) i (below_front (length levels) order j given.1))))
+          (below_back (length levels) order j given.1)),
+      size ∙ given.2,
+      given.3 ∙ ap (λ it. take i order ++ it) (inner.2 ∙ stops)
+      ∙ sym (append_assoc (take i order) held (specs.reverse_from at least [] (drop j order)))
+      ∙ ap (λ it. it ++ specs.reverse_from at least [] (drop j order)) (sym done)
+      ∙ ap (λ it. take j new ++ specs.reverse_from at least [] it) (sym left)
+    )
+
+pub line-reverse_from-returns : needs.line-reverse_from-returns-goal
+line-reverse_from-returns known =
+    let order = known.loop-i.order in
+    let levels = known.args.levels.now in
+    let least = known.args.at_least in
+    let i = known.loop-i.i in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let given = known.loop-i.invariant in
+    known.end-order
+    ∙ passed order i known.len.result (specs.reverse_from at least [] known.args.order.old) (specs.reverse_from at least [])
+        known.loop-i-test.is known.len.ensures.value given.3 (pass_ends at least [])
+
+-- ---- All passes
+
+count_more : (first count : ℕ) → specs.count_from first (suc count) ≡ specs.count_from first count ++ [ first + count ]
+count_more first zero = ap (λ it. [ it ]) omega
+count_more first (suc count) =
+    ap (λ it. first ∷ it) (count_more (suc first) count ∙ ap (λ it. specs.count_from (suc first) count ++ [ it ]) {x = suc first + count} {y = first + suc count} omega)
+
+at_most_more : (most : ℕ) (list : List ℕ) (n : ℕ) → AtMost most list → n ≤ most → AtMost most (list ++ [ n ])
+at_most_more _ [] _ _ low = (low, tt)
+at_most_more most (_ ∷ list) n all low = (all.0, at_most_more most list n all.1 low)
+
+higher_zero : (n : ℕ) → n ≡ specs.higher 0 n
+higher_zero n = grind
+
+higher_none : (n : ℕ) → specs.higher n 0 ≡ n
+higher_none n = grind
+
+higher_one : (a b : ℕ) → a < b → b ≡ specs.higher a b
+higher_one a b less = grind
+
+higher_two : (a b : ℕ) → b ≤ a → a ≡ specs.higher a b
+higher_two a b less = grind
+
+higher_moves : (a b c : ℕ) → specs.higher a (specs.higher b c) ≡ specs.higher (specs.higher a b) c
+higher_moves a b c = grind
+
+lowest_most : (levels : List ℕ) → lowest levels ≤ 255
+lowest_most [] = omega
+lowest_most (level ∷ levels) = let before = lowest_most levels in by_test (specs.is_odd level) level (lowest levels) before
+  where
+    by_test : (odd : Bool) (level low : ℕ) → low ≤ 255 → cond odd (cond (ltb level low) level low) low ≤ 255
+    by_test true level low fits = grind
+    by_test false _ _ fits = fits
+
+min_none : (low : ℕ) → low ≤ 255 → low ≡ cond (ltb 255 low) 255 low
+min_none low fits = grind
+
+lowest_moves : (odd : Bool) (low level rest : ℕ)
+    → (let now = cond odd (cond (ltb level rest) level rest) rest in cond (ltb low now) low now)
+      ≡ (let new = cond odd (cond (ltb low level) low level) low in cond (ltb new rest) new rest)
+lowest_moves true low level rest = grind
+lowest_moves false _ _ _ = refl
+
+low_end : (low all : ℕ) → all ≡ cond (ltb low 255) low 255 → (all ≡ low) ⊎ ((255 ≤ low) × (all ≡ 255))
+low_end low all is =
+    split (ltb low 255) (λ less. inl (is ∙ ap (λ it. cond it low 255) less))
+      (λ more. inr (grind only more, is ∙ ap (λ it. cond it low 255) more))
+
+odd_low : (level low : ℕ) → level % 2 ≡ 1 → level < low → level ≡ cond (specs.is_odd level) (cond (ltb low level) low level) low
+unfolding specs.is_odd
+odd_low level low odd less = grind
+
+high_low : (level low : ℕ) → level % 2 ≡ 1 → low ≤ level → low ≡ cond (specs.is_odd level) (cond (ltb low level) low level) low
+unfolding specs.is_odd
+high_low level low odd more = grind
+
+even_low : (level low : ℕ) → (level % 2 ≡ 1 → ⊥) → low ≡ cond (specs.is_odd level) (cond (ltb low level) low level) low
+unfolding specs.is_odd
+even_low level low even =
+    let isn't : eqb (level % 2) 1 ≡ false = grind only even in
+    sym (ap (λ it. cond it (cond (ltb low level) low level) low) isn't)
+
+pub line-reorder_visual-loop-i-init : needs.line-reorder_visual-loop-i-init-goal
+line-reorder_visual-loop-i-init known =
+    let levels = known.args.levels.now in
+    (
+      omega, known.with_capacity-order.ensures.value, higher_zero (highest_of levels), min_none (lowest levels) (lowest_most levels),
+      omega, omega, tt
+    )
+
+pub line-reorder_visual-loop-i-preserved : needs.line-reorder_visual-loop-i-preserved-goal
+line-reorder_visual-loop-i-preserved known =
+    let levels = known.args.levels.now in
+    let i = known.loop-i.i in
+    let level = known.element-levels.value in
+    let given = known.loop-i.invariant in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let left = drop_at levels i known.element-levels.is in
+    let rest = drop (suc i) levels in
+    let value = known.number-level.ensures.value in
+    let high_is : known.if-level-high.high ≡ specs.higher known.loop-i.high level =
+      elim known.if-level-high.branch [
+        inl way ↦ way.high-is ∙ value ∙ higher_one known.loop-i.high level (omega only (way.if-level-high.is, value))
+      | inr way ↦ way.high-is ∙ higher_two known.loop-i.high level (omega only (way.if-level-high.is, value))
+      ] in
+    let low_is : known.after-if-level-eq1.low ≡ cond (specs.is_odd level) (cond (ltb known.loop-i.low level) known.loop-i.low level) known.loop-i.low =
+      elim known.after-if-level-eq1.branch [
+        inl way ↦
+          way.low-is ∙ value
+          ∙ odd_low level known.loop-i.low (ap (λ it. it % 2) (sym value) ∙ way.if-level-eq1.is) (omega only (way.if-level-low.is, value))
+      | inr way ↦
+          way.low-is
+          ∙ elim way.not-then-level-eq1.branch [
+              inl even ↦ even_low level known.loop-i.low (λ is. even.if-level-eq1.is (ap (λ it. it % 2) value ∙ is))
+            | inr high ↦
+                high_low level known.loop-i.low (ap (λ it. it % 2) (sym value) ∙ high.if-level-eq1.is) (omega only (high.if-level-low.is, value))
+            ]
+      ] in
+    (
+      omega only (known.loop-i-test.is, known.len-2.ensures.value, known.i.is),
+      known.push.ensures.value ∙ ap (λ it. it ++ [ i ]) given.1 ∙ ap (λ it. specs.count_from 0 i ++ [ it ]) {x = i} {y = 0 + i} omega ∙ sym (count_more 0 i) ∙ ap (specs.count_from 0) next,
+      given.2 ∙ ap (λ it. specs.higher known.loop-i.high (highest_of it)) left
+      ∙ higher_moves known.loop-i.high level (highest_of rest)
+      ∙ ap (λ it. specs.higher it (highest_of rest)) (sym high_is)
+      ∙ ap (λ it. specs.higher known.if-level-high.high (highest_of (drop it levels))) next,
+      given.3 ∙ ap (λ it. cond (ltb known.loop-i.low (lowest it)) known.loop-i.low (lowest it)) left
+      ∙ lowest_moves (specs.is_odd level) known.loop-i.low level (lowest rest)
+      ∙ ap (λ it. cond (ltb it (lowest rest)) it (lowest rest)) (sym low_is)
+      ∙ ap (λ it. cond (ltb known.after-if-level-eq1.low (lowest (drop it levels))) known.after-if-level-eq1.low (lowest (drop it levels))) next,
+      elim known.if-level-high.branch [
+        inl way ↦ omega only (way.high-is, value, known.number-level.ensures.valid) | inr way ↦ omega only (way.high-is, given.4)
+      ],
+      elim known.after-if-level-eq1.branch [
+        inl way ↦ omega only (way.low-is, way.if-level-eq1.is) | inr way ↦ omega only (way.low-is, given.5)
+      ],
+      subst (λ it. AtMost 126 (take it levels)) next
+        (subst (AtMost 126) (sym (front_more levels i known.element-levels.is)) (at_most_more 126 (take i levels) level given.6 known.number-level.ensures.valid))
+    )
+
+pub line-reorder_visual-loop-low-init : needs.line-reorder_visual-loop-low-init-goal
+line-reorder_visual-loop-low-init known =
+    let levels = known.args.levels.now in
+    let i = known.loop-i.i in
+    let given = known.loop-i.invariant in
+    let all : length levels ≤ i = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let same : i ≡ length levels = omega only (all, given.0) in
+    let nothing : drop i levels ≡ [] = drop_of_length-le levels {i = i} all in
+    let order_so : known.loop-i.order ≡ specs.count_from 0 (length levels) = given.1 ∙ ap (specs.count_from 0) same in
+    let high_so : highest_of levels ≡ known.loop-i.high =
+      given.2 ∙ ap (λ it. specs.higher known.loop-i.high (highest_of it)) nothing ∙ higher_none known.loop-i.high in
+    let low_so : lowest levels ≡ known.loop-i.low ⊎ (255 ≤ known.loop-i.low) × (lowest levels ≡ 255) =
+      low_end known.loop-i.low (lowest levels) (given.3 ∙ ap (λ it. cond (ltb known.loop-i.low (lowest it)) known.loop-i.low (lowest it)) nothing) in
+    let bounded : AtMost 126 levels = subst (AtMost 126) (take_of_length-le levels all) given.6 in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let count : suc (highest_of levels) - lowest levels ≡ suc known.loop-i.high - known.loop-i.low =
+      elim low_so [
+        inl is ↦ omega only (is, high_so) | inr (over, is) ↦ omega only (over, is, high_so, given.4)
+      ] in
+    (
+      given.5, given.4, subst (AllBelow (length levels)) (sym order_so) (places_below 0 (length levels) (length levels) omega),
+      subst (Perm (specs.count_from 0 (length levels))) (sym order_so) (Perm.refl (specs.count_from 0 (length levels))),
+      order_is levels bounded
+      ∙ ap (λ it. specs.reverse_levels at it (highest_of levels) (specs.count_from 0 (length levels))) count
+      ∙ ap (λ it. specs.reverse_levels at (suc known.loop-i.high - known.loop-i.low) it (specs.count_from 0 (length levels))) high_so
+      ∙ ap (specs.reverse_levels at (suc known.loop-i.high - known.loop-i.low) known.loop-i.high) (sym order_so)
+    )
+
+pub line-reorder_visual-loop-low-preserved : needs.line-reorder_visual-loop-low-preserved-goal
+line-reorder_visual-loop-low-preserved known =
+    let levels = known.args.levels.now in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let order = known.loop-low.order in
+    let high = known.loop-low.high in
+    let low = known.loop-i.low in
+    let given = known.loop-low.invariant in
+    let new_is = known.reverse_from.ensures.value in
+    (
+      given.0, omega only (known.high.is, given.1),
+      subst (AllBelow (length levels)) (sym new_is) (pass_keeps at high (length levels) [] order tt given.2),
+      Perm.trans given.3 (subst (Perm order) (sym new_is) (pass_permutes at high [] order)),
+      given.4
+      ∙ ap (λ it. specs.reverse_levels at it high order) {x = suc high - low} {y = suc (suc known.high.result - low)}
+          (omega only (known.high.is, known.loop-low-test.is, given.0))
+      ∙ passes_step at (suc known.high.result - low) high order
+      ∙ ap (λ it. specs.reverse_levels at (suc known.high.result - low) it (specs.reverse_from at high [] order)) (sym known.high.is)
+      ∙ ap (specs.reverse_levels at (suc known.high.result - low) known.high.result) (sym new_is)
+    )
+
+pub line-reorder_visual-returns : needs.line-reorder_visual-returns-goal
+line-reorder_visual-returns known =
+    let levels = known.args.levels.now in
+    let at = λ (place : ℕ). get_or levels place 0 in
+    let none_left : suc known.loop-low.high - known.loop-i.low ≡ 0 = omega only known.loop-low-test.is in
+    sym
+      (known.loop-low.invariant.4
+      ∙ ap (λ it. specs.reverse_levels at it known.loop-low.high known.loop-low.order) none_left
+      ∙ passes_done at known.loop-low.high known.loop-low.order)
+
+-- ---- The runs of a line
+
+runs_go_on : (first i : ℕ) (levels : List ℕ) → first < i → runs_left first i levels ≡ later (specs.runs_from (i - 1) (drop (i - 1) levels))
+runs_go_on first i levels less =
+    let is : ltb first i ≡ true = grind only less in
+    ap (λ it. cond it (later (specs.runs_from (i - 1) (drop (i - 1) levels))) (specs.runs_from i (drop i levels))) is
+
+runs_begin : (i : ℕ) (levels : List ℕ) → runs_left i i levels ≡ specs.runs_from i (drop i levels)
+runs_begin i levels =
+    let is : ltb i i ≡ false = grind in
+    ap (λ it. cond it (later (specs.runs_from (i - 1) (drop (i - 1) levels))) (specs.runs_from i (drop i levels))) is
+
+pub line-visual_runs-loop-i-preserved : needs.line-visual_runs-loop-i-preserved-goal
+line-visual_runs-loop-i-preserved known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let whole = known.args.levels.now in
+    let levels = take end whole in
+    let runs = specs.runs_from start (drop start levels) in
+    let i = known.loop-i.i in
+    let given = known.loop-i.invariant in
+    let now = known.after-if-i-start in
+    let v = has_some whole i (omega only (known.loop-i-test.is, known.requires.1)) in
+    let found : get_elem? levels i ≡ Some v.0 = at_take whole end i known.loop-i-test.is ∙ v.1 in
+    let rest = drop (suc i) levels in
+    let left : drop i levels ≡ v.0 ∷ rest = drop_at levels i found in
+    let run = first_run i v.0 rest in
+    let after = later (specs.runs_from i (v.0 ∷ rest)) in
+    let next : known.i.result - 1 ≡ i = omega only known.i.is in
+    let then : after ≡ runs_left start known.i.result levels =
+      sym
+        (runs_go_on start known.i.result levels (omega only (known.i.is, given.0))
+        ∙ ap (λ it. later (specs.runs_from it (drop it levels))) next ∙ ap (λ it. later (specs.runs_from i it)) left) in
+    let before : (start < i) → (u : ℕ) → get_elem? whole (i - 1) ≡ Some u
+        → runs_left start i levels ≡ later (specs.runs_from (i - 1) (u ∷ v.0 ∷ rest)) =
+      λ less u there.
+        let place : suc (i - 1) ≡ i = omega only less in
+        runs_go_on start i levels less
+        ∙ ap (λ it. later (specs.runs_from (i - 1) it))
+            (drop_at levels (i - 1) (at_take whole end (i - 1) (omega only known.loop-i-test.is) ∙ there)
+            ∙ ap (λ it. u ∷ drop it levels) place ∙ ap (λ it. u ∷ it) left) in
+    let State = λ (starts levels' : List ℕ).
+      (starts ++ map (λ run. run.0) after ≡ map (λ run. run.0) runs) × (levels' ++ map (λ run. run.2) after ≡ map (λ run. run.2) runs) in
+    let begins : runs_left start i levels ≡ specs.runs_from i (v.0 ∷ rest) → State (known.loop-i.starts ++ [ i ]) (known.loop-i.run_levels ++ [ v.0 ]) =
+      λ is.
+        let whole_is = is ∙ run.3 in
+        (
+          append_assoc known.loop-i.starts [ i ] (map (λ run. run.0) after)
+          ∙ ap (λ it. known.loop-i.starts ++ it ∷ map (λ run. run.0) after) (sym run.1)
+          ∙ ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) (sym whole_is) ∙ given.2,
+          append_assoc known.loop-i.run_levels [ v.0 ] (map (λ run. run.2) after)
+          ∙ ap (λ it. known.loop-i.run_levels ++ it ∷ map (λ run. run.2) after) (sym run.2)
+          ∙ ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) (sym whole_is) ∙ given.3
+        ) in
+    let both : State now.starts now.run_levels =
+      elim now.branch [
+        inl way ↦
+          let level_is : way.element-levels.value ≡ v.0 = let both = sym way.element-levels.is ∙ v.1 in grind only both in
+          let starts_is = way.starts-is ∙ way.push.ensures.value in
+          let levels_is = way.run_levels-is ∙ way.push-then-number-number.ensures.value ∙ ap (λ it. known.loop-i.run_levels ++ [ it ]) level_is in
+          let is : runs_left start i levels ≡ specs.runs_from i (v.0 ∷ rest) =
+            elim way.after-if-i-start-2.branch [
+              inl first ↦ ap (λ it. runs_left it i levels) (sym first.if-i-start.is) ∙ runs_begin i levels ∙ ap (specs.runs_from i) left
+            | inr other ↦
+                let less : start < i = grind only (other.if-i-start.is, given.0) in
+                let u = other.element-levels-2.value in
+                let differ : u ≡ v.0 → ⊥ =
+                  λ same.
+                    let same' : other.element-levels.value ≡ v.0 = let both = sym other.element-levels.is ∙ v.1 in grind only both in
+                    other.if-number-number.is
+                      (other.number.ensures.value ∙ same' ∙ sym same ∙ sym other.number-else-i-start.ensures.value) in
+                let place : suc (i - 1) ≡ i = omega only less in
+                before less u other.element-levels-2.is ∙ other_level (i - 1) u v.0 rest differ ∙ ap (λ it. specs.runs_from it (v.0 ∷ rest)) place
+            ] in
+          let new = begins is in
+          (ap (λ it. it ++ map (λ run. run.0) after) starts_is ∙ new.0, ap (λ it. it ++ map (λ run. run.2) after) levels_is ∙ new.1)
+      | inr way ↦
+          let less : start < i = grind only (way.if-i-start.is, given.0) in
+          let u = way.element-levels-2.value in
+          let same' : way.element-levels.value ≡ v.0 = let both = sym way.element-levels.is ∙ v.1 in grind only both in
+          let same : u ≡ v.0 =
+            sym way.number-else-i-start.ensures.value ∙ sym way.if-number-number.is ∙ way.number.ensures.value ∙ same' in
+          let place : suc (i - 1) ≡ i = omega only less in
+          let is : runs_left start i levels ≡ after =
+            before less u way.element-levels-2.is ∙ same_level (i - 1) u v.0 rest same
+            ∙ ap (λ it. later (specs.runs_from it (v.0 ∷ rest))) place in
+          (
+            ap (λ it. it ++ map (λ run. run.0) after) way.starts-is ∙ ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) (sym is) ∙ given.2,
+            ap (λ it. it ++ map (λ run. run.2) after) way.run_levels-is ∙ ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) (sym is)
+            ∙ given.3
+          )
+      ] in
+    (
+      omega only (known.i.is, given.0), omega only (known.i.is, known.loop-i-test.is),
+      ap (λ it. now.starts ++ map (λ run. run.0) it) (sym then) ∙ both.0,
+      ap (λ it. now.run_levels ++ map (λ run. run.2) it) (sym then) ∙ both.1
+    )
+
+abbrev one_run : List Run → ℕ → ℕ × ℕ
+one_run runs k = specs.bounds (get_or runs k (0, 0, 0))
+
+pub line-visual_runs-loop-k-init : needs.line-visual_runs-loop-k-init-goal
+line-visual_runs-loop-k-init known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let whole = known.args.levels.now in
+    let levels = take end whole in
+    let runs = specs.runs_from start (drop start levels) in
+    let i_is : known.loop-i.i ≡ end = omega only (known.loop-i.invariant.1, known.loop-i-test.is) in
+    let long : length levels ≡ known.loop-i.i = length-take_of_le end whole known.requires.1 ∙ sym i_is in
+    let over = none_left start known.loop-i.i levels known.loop-i.invariant.0 long in
+    let starts_are : known.loop-i.starts ≡ map (λ run. run.0) runs =
+      sym (ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) over ∙ append-nil known.loop-i.starts) ∙ known.loop-i.invariant.2 in
+    let levels_are : known.loop-i.run_levels ≡ map (λ run. run.2) runs =
+      sym (ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) over ∙ append-nil known.loop-i.run_levels) ∙ known.loop-i.invariant.3 in
+    let start_is : known.into_iter.result ≡ known.reorder_visual-order.result = grind only known.into_iter.ensures.value in
+    let size : length known.deref.result.now ≡ length runs =
+      ap length (known.deref.ensures.value ∙ levels_are) ∙ length-map runs (λ run. run.2) in
+    (
+      subst (AllBelow (length runs)) (sym start_is) (subst (λ it. AllBelow it known.reorder_visual-order.result) size known.reorder_visual-order.ensures.below),
+      ap (λ it. specs.ends it ++ map (one_run runs) known.into_iter.result) known.with_capacity-runs.ensures.value
+      ∙ ap (map (one_run runs)) start_is
+    )
+
+pub line-visual_runs-overflow_add-k : needs.line-visual_runs-overflow_add-k-goal
+line-visual_runs-overflow_add-k known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let whole = known.args.levels.now in
+    let levels = take end whole in
+    let runs = specs.runs_from start (drop start levels) in
+    let i_is : known.loop-i.i ≡ end = omega only (known.loop-i.invariant.1, known.loop-i-test.is) in
+    let long : length levels ≡ known.loop-i.i = length-take_of_le end whole known.requires.1 ∙ sym i_is in
+    let over = none_left start known.loop-i.i levels known.loop-i.invariant.0 long in
+    let starts_are : known.loop-i.starts ≡ map (λ run. run.0) runs =
+      sym (ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) over ∙ append-nil known.loop-i.starts) ∙ known.loop-i.invariant.2 in
+    let levels_are : known.loop-i.run_levels ≡ map (λ run. run.2) runs =
+      sym (ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) over ∙ append-nil known.loop-i.run_levels) ∙ known.loop-i.invariant.3 in
+    let k = known.in-Some.field-0.now in
+    let taken : known.loop-k.k-iterator ≡ k ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    let below = (subst (AllBelow (length runs)) taken known.loop-k.invariant.0).0 in
+    omega (below, ap length starts_are, length-map runs (λ run. run.0), known.ranges-loop-i.starts-facts, known.wide_words.address_space)
+
+pub line-visual_runs-in_bounds-value-2 : needs.line-visual_runs-in_bounds-value-2-goal
+line-visual_runs-in_bounds-value-2 known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let whole = known.args.levels.now in
+    let levels = take end whole in
+    let runs = specs.runs_from start (drop start levels) in
+    let i_is : known.loop-i.i ≡ end = omega only (known.loop-i.invariant.1, known.loop-i-test.is) in
+    let long : length levels ≡ known.loop-i.i = length-take_of_le end whole known.requires.1 ∙ sym i_is in
+    let over = none_left start known.loop-i.i levels known.loop-i.invariant.0 long in
+    let starts_are : known.loop-i.starts ≡ map (λ run. run.0) runs =
+      sym (ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) over ∙ append-nil known.loop-i.starts) ∙ known.loop-i.invariant.2 in
+    let levels_are : known.loop-i.run_levels ≡ map (λ run. run.2) runs =
+      sym (ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) over ∙ append-nil known.loop-i.run_levels) ∙ known.loop-i.invariant.3 in
+    let k = known.in-Some.field-0.now in
+    let taken : known.loop-k.k-iterator ≡ k ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    let below = (subst (AllBelow (length runs)) taken known.loop-k.invariant.0).0 in
+    omega only (below, ap length known.deref-2.ensures.value, ap length starts_are, length-map runs (λ run. run.0))
+
+pub line-visual_runs-loop-k-preserved : needs.line-visual_runs-loop-k-preserved-goal
+line-visual_runs-loop-k-preserved known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let whole = known.args.levels.now in
+    let levels = take end whole in
+    let runs = specs.runs_from start (drop start levels) in
+    let i_is : known.loop-i.i ≡ end = omega only (known.loop-i.invariant.1, known.loop-i-test.is) in
+    let long : length levels ≡ known.loop-i.i = length-take_of_le end whole known.requires.1 ∙ sym i_is in
+    let over = none_left start known.loop-i.i levels known.loop-i.invariant.0 long in
+    let starts_are : known.loop-i.starts ≡ map (λ run. run.0) runs =
+      sym (ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) over ∙ append-nil known.loop-i.starts) ∙ known.loop-i.invariant.2 in
+    let levels_are : known.loop-i.run_levels ≡ map (λ run. run.2) runs =
+      sym (ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) over ∙ append-nil known.loop-i.run_levels) ∙ known.loop-i.invariant.3 in
+    let k = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let taken : known.loop-k.k-iterator ≡ k ∷ rest = grind only (known.next.ensures.value, known.in-Some.is) in
+    let below = subst (AllBelow (length runs)) taken known.loop-k.invariant.0 in
+    let starts = known.loop-i.starts in
+    let size : length starts ≡ length runs = ap length starts_are ∙ length-map runs (λ run. run.0) in
+    let start_of : (j value : ℕ) → get_elem? starts j ≡ Some value → value ≡ (get_or runs j (0, 0, 0)).0 =
+      λ j value found.
+        sym (level_there starts j found) ∙ ap (λ it. get_or it j 0) starts_are ∙ get_mapped (0, 0, 0) (λ run. run.0) runs j in
+    let low_is =
+      start_of k known.element-value.value (ap (λ it. get_elem? it k) (sym known.deref-2.ensures.value) ∙ known.element-value.is) in
+    let total : start + length (drop start levels) ≡ end =
+      omega only (length-drop start levels, length-take_of_le end whole known.requires.1, known.requires.0) in
+    let link = ends_with end runs k (subst (λ it. Linked it runs) total (linked start (drop start levels))) below.0 in
+    let next : k + 1 ≡ suc k = omega in
+    let high_is : known.if-k-len.to ≡ (get_or runs k (0, 0, 0)).1 =
+      elim known.if-k-len.branch [
+        inl way ↦
+          way.to-is
+          ∙ start_of (suc k) way.element-value.value
+              (ap (get_elem? starts) (sym next) ∙ ap (λ it. get_elem? it (k + 1)) (sym way.deref-to.ensures.value) ∙ way.element-value.is)
+          ∙ sym (link.0 (omega only (way.if-k-len.is, known.len-2.ensures.value, size)))
+      | inr way ↦ way.to-is ∙ sym (link.1 (omega only (way.if-k-len.is, known.len-2.ensures.value, size)))
+      ] in
+    (
+      below.1,
+      ap (λ it. specs.ends it ++ map (one_run runs) rest) known.push-2.ensures.value
+      ∙ ap (λ it. it ++ map (one_run runs) rest) (map-append (λ range. (range.start, range.end)) known.loop-k.runs [ record { start = known.element-value.value; end = known.if-k-len.to } ])
+      ∙ append_assoc (specs.ends known.loop-k.runs) [ (known.element-value.value, known.if-k-len.to) ] (map (one_run runs) rest)
+      ∙ ap (λ it. specs.ends known.loop-k.runs ++ (it, known.if-k-len.to) ∷ map (one_run runs) rest) low_is
+      ∙ ap (λ it. specs.ends known.loop-k.runs ++ ((get_or runs k (0, 0, 0)).0, it) ∷ map (one_run runs) rest) high_is
+      ∙ ap (λ it. specs.ends known.loop-k.runs ++ map (one_run runs) it) (sym taken) ∙ known.loop-k.invariant.1
+    )
+
+pub line-visual_runs-returns : needs.line-visual_runs-returns-goal
+unfolding specs.visual_runs
+line-visual_runs-returns known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let whole = known.args.levels.now in
+    let levels = take end whole in
+    let runs = specs.runs_from start (drop start levels) in
+    let i_is : known.loop-i.i ≡ end = omega only (known.loop-i.invariant.1, known.loop-i-test.is) in
+    let long : length levels ≡ known.loop-i.i = length-take_of_le end whole known.requires.1 ∙ sym i_is in
+    let over = none_left start known.loop-i.i levels known.loop-i.invariant.0 long in
+    let starts_are : known.loop-i.starts ≡ map (λ run. run.0) runs =
+      sym (ap (λ it. known.loop-i.starts ++ map (λ run. run.0) it) over ∙ append-nil known.loop-i.starts) ∙ known.loop-i.invariant.2 in
+    let levels_are : known.loop-i.run_levels ≡ map (λ run. run.2) runs =
+      sym (ap (λ it. known.loop-i.run_levels ++ map (λ run. run.2) it) over ∙ append-nil known.loop-i.run_levels) ∙ known.loop-i.invariant.3 in
+    let nothing : known.loop-k.k-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    sym (ap (λ it. specs.ends known.loop-k.runs ++ map (one_run runs) it) nothing ∙ append-nil (specs.ends known.loop-k.runs))
+    ∙ known.loop-k.invariant.1
+    ∙ ap (map (one_run runs)) (known.reorder_visual-order.ensures.value ∙ ap specs.visual_order (known.deref.ensures.value ∙ levels_are))
+    ∙ sym (map_twice specs.bounds (λ k. get_or runs k (0, 0, 0)) (specs.visual_order (map (λ run. run.2) runs)))
+    ∙ ap (map specs.bounds) (sym (l2_places (0, 0, 0) (λ run. run.2) refl runs))
+
+-- ---- The text of a line
+
+pub line-per_char-loop-c-preserved : needs.line-per_char-loop-c-preserved-goal
+line-per_char-loop-c-preserved known =
+    let old = known.loop-c.c-iterator in
+    let c = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let levels = known.args.levels.now in
+    let at = known.loop-c.at in
+    let given = known.loop-c.invariant in
+    let took : Takes IsFirst old (some c) rest = subst (λ it. Takes IsFirst old it rest) known.in-Some.is known.next.ensures.value.lower in
+    let found = first_of old c rest given.0 took in
+    let size : length old ≡ length (encode c) + length rest = ap length took.1 ∙ length-append (encode c) rest in
+    let level = known.element-levels.value in
+    let left = drop_at levels at known.element-levels.is in
+    let place : at + length (encode c) ≡ known.at.result = omega only (known.at.is, known.len_utf8.ensures.value) in
+    (
+      found.0, omega only (given.1, size, place),
+      sym
+        (sym given.2 ∙ ap (λ it. known.loop-c.out ++ specs.at_characters it (drop at levels)) found.1
+        ∙ ap (λ it. known.loop-c.out ++ specs.at_characters (c ∷ characters_of rest) it) left
+        ∙ ap (λ it. known.loop-c.out ++ level ∷ specs.at_characters (characters_of rest) (drop (length (encode c)) it)) (sym left)
+        ∙ ap (λ it. known.loop-c.out ++ level ∷ specs.at_characters (characters_of rest) it)
+            (drop-drop (length (encode c)) at levels ∙ ap (λ it. drop it levels) place)
+        ∙ sym (append_assoc known.loop-c.out [ level ] (specs.at_characters (characters_of rest) (drop known.at.result levels)))
+        ∙ ap (λ it. it ++ specs.at_characters (characters_of rest) (drop known.at.result levels)) (sym known.push.ensures.value))
+    )
+
+pub line-per_char-returns-clause-whole : needs.line-per_char-returns-clause-whole-goal
+line-per_char-returns-clause-whole known =
+    sym (has_its_characters known.args.text.now known.chars.ensures.is_utf8).1
+
+line_fits : (text : List ℕ) (start end : ℕ) → IsRange text start end → end ≤ length text
+line_fits _ _ _ range = range.2.0
+
+pub line-reorder_line-returns-then-not-has_rtl : needs.line-reorder_line-returns-then-not-has_rtl-goal
+line-reorder_line-returns-then-not-has_rtl known =
+    let line = known.index-line.result.now in
+    let line_is : line ≡ specs.part known.args.start known.args.end known.args.text.now = known.index-line.ensures.value in
+    let chars = characters_of line in
+    let levels = known.per_char-levels.result in
+    let back : encode_all chars ≡ line = known.per_char-levels.ensures.whole in
+    let room : length known.index.result.now ≡ length line =
+      ap length known.index.ensures.value
+      ∙ part_length known.args.levels.now known.args.start known.args.end (omega only (known.requires.same, line_fits known.args.text.now known.args.start known.args.end known.requires.line))
+      ∙ sym (ap length line_is ∙ part_length known.args.text.now known.args.start known.args.end (line_fits known.args.text.now known.args.start known.args.end known.requires.line)) in
+    let same : length levels ≡ length chars =
+      ap length known.per_char-levels.ensures.done ∙ characters_length chars known.index.result.now (omega only (ap length back, room)) in
+    let goal_is : encode_all (specs.reordered (specs.paired chars levels))
+        ≡ (let chars = characters_of (specs.part known.args.start known.args.end known.args.text.now) in
+          encode_all (specs.reordered (specs.paired chars (specs.at_characters chars (specs.part known.args.start known.args.end known.args.levels.now))))) =
+      ap (λ it. encode_all (specs.reordered (specs.paired chars it)))
+        (known.per_char-levels.ensures.done ∙ ap (specs.at_characters chars) known.index.ensures.value)
+      ∙ ap (λ it. encode_all (specs.reordered (specs.paired (characters_of it) (specs.at_characters (characters_of it) (specs.part known.args.start known.args.end known.args.levels.now))))) line_is in
+    let even : specs.any_odd levels ≡ false =
+      ap specs.any_odd (sym known.deref.ensures.value) ∙ sym known.has_rtl.ensures.value ∙ known.if-not-has_rtl.is in
+    sym back ∙ ap encode_all (sym (reordered_even chars levels same even)) ∙ goal_is
+
+pub line-reorder_line-loop-place-init : needs.line-reorder_line-loop-place-init-goal
+line-reorder_line-loop-place-init known =
+    let line = known.index-line.result.now in
+    let line_is : line ≡ specs.part known.args.start known.args.end known.args.text.now = known.index-line.ensures.value in
+    let chars = characters_of line in
+    let levels = known.per_char-levels.result in
+    let back : encode_all chars ≡ line = known.per_char-levels.ensures.whole in
+    let room : length known.index.result.now ≡ length line =
+      ap length known.index.ensures.value
+      ∙ part_length known.args.levels.now known.args.start known.args.end (omega only (known.requires.same, line_fits known.args.text.now known.args.start known.args.end known.requires.line))
+      ∙ sym (ap length line_is ∙ part_length known.args.text.now known.args.start known.args.end (line_fits known.args.text.now known.args.start known.args.end known.requires.line)) in
+    let same : length levels ≡ length chars =
+      ap length known.per_char-levels.ensures.done ∙ characters_length chars known.index.result.now (omega only (ap length back, room)) in
+    let goal_is : encode_all (specs.reordered (specs.paired chars levels))
+        ≡ (let chars = characters_of (specs.part known.args.start known.args.end known.args.text.now) in
+          encode_all (specs.reordered (specs.paired chars (specs.at_characters chars (specs.part known.args.start known.args.end known.args.levels.now))))) =
+      ap (λ it. encode_all (specs.reordered (specs.paired chars it)))
+        (known.per_char-levels.ensures.done ∙ ap (specs.at_characters chars) known.index.ensures.value)
+      ∙ ap (λ it. encode_all (specs.reordered (specs.paired (characters_of it) (specs.at_characters (characters_of it) (specs.part known.args.start known.args.end known.args.levels.now))))) line_is in
+    let start_is : known.into_iter.result ≡ known.reorder_visual-order.result = grind only known.into_iter.ensures.value in
+    let size : length known.deref-2.result.now ≡ length known.decode-chars.result =
+      ap length known.deref-2.ensures.value ∙ same ∙ sym (ap length known.decode-chars.ensures.done) in
+    (
+      subst (AllBelow (length known.decode-chars.result)) (sym start_is)
+        (subst (λ it. AllBelow it known.reorder_visual-order.result) size known.reorder_visual-order.ensures.below),
+      ap (λ it. it ++ encode_all (map (λ place. get_or known.decode-chars.result place 0) known.into_iter.result)) known.with_capacity-out.ensures.value
+      ∙ ap (λ it. encode_all (map (λ place. get_or known.decode-chars.result place 0) it)) start_is
+    )
+
+pub line-reorder_line-loop-place-preserved : needs.line-reorder_line-loop-place-preserved-goal
+line-reorder_line-loop-place-preserved known =
+    let chars = known.decode-chars.result in
+    let place = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let out = known.loop-place.out in
+    let taken : known.loop-place.place-iterator ≡ place ∷ rest = grind only (known.next.ensures.value, known.in-Some.is) in
+    let c_is : get_or chars place 0 ≡ known.element-value.value =
+      level_there chars place (ap (λ it. get_elem? it place) (sym known.deref-3.ensures.value) ∙ known.element-value.is) in
+    let others = encode_all (map (λ place. get_or chars place 0) rest) in
+    (
+      (subst (AllBelow (length chars)) taken known.loop-place.invariant.0).1,
+      ap (λ it. it ++ others) (known.push.ensures.value ∙ ap (λ it. out ++ encode it) (sym c_is))
+      ∙ append_assoc out (encode (get_or chars place 0)) others
+      ∙ ap (λ it. out ++ encode_all (map (λ place. get_or chars place 0) it)) (sym taken) ∙ known.loop-place.invariant.1
+    )
+
+pub line-reorder_line-returns : needs.line-reorder_line-returns-goal
+line-reorder_line-returns known =
+    let line = known.index-line.result.now in
+    let line_is : line ≡ specs.part known.args.start known.args.end known.args.text.now = known.index-line.ensures.value in
+    let chars = characters_of line in
+    let levels = known.per_char-levels.result in
+    let back : encode_all chars ≡ line = known.per_char-levels.ensures.whole in
+    let room : length known.index.result.now ≡ length line =
+      ap length known.index.ensures.value
+      ∙ part_length known.args.levels.now known.args.start known.args.end (omega only (known.requires.same, line_fits known.args.text.now known.args.start known.args.end known.requires.line))
+      ∙ sym (ap length line_is ∙ part_length known.args.text.now known.args.start known.args.end (line_fits known.args.text.now known.args.start known.args.end known.requires.line)) in
+    let same : length levels ≡ length chars =
+      ap length known.per_char-levels.ensures.done ∙ characters_length chars known.index.result.now (omega only (ap length back, room)) in
+    let goal_is : encode_all (specs.reordered (specs.paired chars levels))
+        ≡ (let chars = characters_of (specs.part known.args.start known.args.end known.args.text.now) in
+          encode_all (specs.reordered (specs.paired chars (specs.at_characters chars (specs.part known.args.start known.args.end known.args.levels.now))))) =
+      ap (λ it. encode_all (specs.reordered (specs.paired chars it)))
+        (known.per_char-levels.ensures.done ∙ ap (specs.at_characters chars) known.index.ensures.value)
+      ∙ ap (λ it. encode_all (specs.reordered (specs.paired (characters_of it) (specs.at_characters (characters_of it) (specs.part known.args.start known.args.end known.args.levels.now))))) line_is in
+    let nothing : known.loop-place.place-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let seen = known.decode-chars.result in
+    sym (ap (λ it. known.loop-place.out ++ encode_all (map (λ place. get_or seen place 0) it)) nothing ∙ append-nil known.loop-place.out)
+    ∙ known.loop-place.invariant.1
+    ∙ ap (λ it. encode_all (map (λ place. get_or it place 0) known.reorder_visual-order.result)) known.decode-chars.ensures.done
+    ∙ ap (λ it. encode_all (map (λ place. get_or chars place 0) it))
+        (known.reorder_visual-order.ensures.value ∙ ap specs.visual_order known.deref-2.ensures.value)
+    ∙ ap encode_all (sym (reordered_is chars levels same)) ∙ goal_is
+
+pub line-reorder_line-returns-then-not-has_rtl-clause-permutes : needs.line-reorder_line-returns-then-not-has_rtl-clause-permutes-goal
+line-reorder_line-returns-then-not-has_rtl-clause-permutes known =
+    let line = known.index-line.result.now in
+    let line_is : line ≡ specs.part known.args.start known.args.end known.args.text.now = known.index-line.ensures.value in
+    let chars = characters_of line in
+    let levels = known.per_char-levels.result in
+    let back : encode_all chars ≡ line = known.per_char-levels.ensures.whole in
+    let room : length known.index.result.now ≡ length line =
+      ap length known.index.ensures.value
+      ∙ part_length known.args.levels.now known.args.start known.args.end (omega only (known.requires.same, line_fits known.args.text.now known.args.start known.args.end known.requires.line))
+      ∙ sym (ap length line_is ∙ part_length known.args.text.now known.args.start known.args.end (line_fits known.args.text.now known.args.start known.args.end known.requires.line)) in
+    let same : length levels ≡ length chars =
+      ap length known.per_char-levels.ensures.done ∙ characters_length chars known.index.result.now (omega only (ap length back, room)) in
+    let goal_is : encode_all (specs.reordered (specs.paired chars levels))
+        ≡ (let chars = characters_of (specs.part known.args.start known.args.end known.args.text.now) in
+          encode_all (specs.reordered (specs.paired chars (specs.at_characters chars (specs.part known.args.start known.args.end known.args.levels.now))))) =
+      ap (λ it. encode_all (specs.reordered (specs.paired chars it)))
+        (known.per_char-levels.ensures.done ∙ ap (specs.at_characters chars) known.index.ensures.value)
+      ∙ ap (λ it. encode_all (specs.reordered (specs.paired (characters_of it) (specs.at_characters (characters_of it) (specs.part known.args.start known.args.end known.args.levels.now))))) line_is in
+    let shown = specs.reordered (specs.paired chars levels) in
+    (
+      shown, line-reorder_line-returns-then-not-has_rtl known ∙ sym goal_is,
+      subst (λ it. Perm (characters_of it) shown) line_is (reordered_permutes chars levels same)
+    )
+
+pub line-reorder_line-returns-clause-permutes : needs.line-reorder_line-returns-clause-permutes-goal
+line-reorder_line-returns-clause-permutes known =
+    let line = known.index-line.result.now in
+    let line_is : line ≡ specs.part known.args.start known.args.end known.args.text.now = known.index-line.ensures.value in
+    let chars = characters_of line in
+    let levels = known.per_char-levels.result in
+    let back : encode_all chars ≡ line = known.per_char-levels.ensures.whole in
+    let room : length known.index.result.now ≡ length line =
+      ap length known.index.ensures.value
+      ∙ part_length known.args.levels.now known.args.start known.args.end (omega only (known.requires.same, line_fits known.args.text.now known.args.start known.args.end known.requires.line))
+      ∙ sym (ap length line_is ∙ part_length known.args.text.now known.args.start known.args.end (line_fits known.args.text.now known.args.start known.args.end known.requires.line)) in
+    let same : length levels ≡ length chars =
+      ap length known.per_char-levels.ensures.done ∙ characters_length chars known.index.result.now (omega only (ap length back, room)) in
+    let goal_is : encode_all (specs.reordered (specs.paired chars levels))
+        ≡ (let chars = characters_of (specs.part known.args.start known.args.end known.args.text.now) in
+          encode_all (specs.reordered (specs.paired chars (specs.at_characters chars (specs.part known.args.start known.args.end known.args.levels.now))))) =
+      ap (λ it. encode_all (specs.reordered (specs.paired chars it)))
+        (known.per_char-levels.ensures.done ∙ ap (specs.at_characters chars) known.index.ensures.value)
+      ∙ ap (λ it. encode_all (specs.reordered (specs.paired (characters_of it) (specs.at_characters (characters_of it) (specs.part known.args.start known.args.end known.args.levels.now))))) line_is in
+    let shown = specs.reordered (specs.paired chars levels) in
+    (
+      shown, line-reorder_line-returns known ∙ sym goal_is,
+      subst (λ it. Perm (characters_of it) shown) line_is (reordered_permutes chars levels same)
+    )

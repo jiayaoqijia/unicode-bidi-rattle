@@ -1,0 +1,30 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The Unicode Bidirectional Algorithm (UAX #9), with the interface of the Rust crate `unicode-bidi`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod class;
+mod explicit;
+mod info;
+mod line;
+mod neutral;
+mod paragraph;
+mod resolve;
+mod runs;
+mod tables;
+mod text;
+mod weak;
+
+pub mod format_chars;
+pub mod level;
+
+pub use class::{BidiClass, Direction, bidi_class};
+pub use info::{
+    BidiInfo, InitialInfo, LevelRun, Paragraph, ParagraphBidiInfo, ParagraphInfo, get_base_direction,
+    get_base_direction_full,
+};
+pub use level::{LTR_LEVEL, Level, RTL_LEVEL};
+pub use tables::UNICODE_VERSION;

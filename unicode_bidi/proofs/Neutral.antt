@@ -1,0 +1,647 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- N0 to N2.
+from RattleGenerated.Prelude use ThisTarget
+mod Neutral {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.unicode_bidi.crate.proofs.Lists use done_as_is, done_with, left_after, pass_on, passed
+from Rattle.unicode_bidi.crate.proofs.Stretches use
+    fill_more, filled, filled_back, filled_front, filled_length, front_too, run_and_rest, run_length, stretch_grows,
+    stretch_starts
+from Rattle.unicode_bidi.specs.Laws use AllAre, PairsBelow
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use
+    AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, NSM, ON, PDF, PDI, R, RLE, RLI, RLO, S, WS,
+    class-BidiClass as BidiClass
+from std.Bool use beq
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+length-take-most : {A : Type 0} (n : ℕ) (list : List A) → length (take n list) ≤ n
+length-take-most zero _ = omega
+length-take-most (suc _) [] = omega
+length-take-most (suc n) (_ ∷ list) = omega only (length-take-most n list)
+
+-- ---- Sides
+
+agree : (a b : Bool) → beq a b ≡ cond a b (not b)
+unfolding beq
+agree true true = refl
+agree true false = refl
+agree false true = refl
+agree false false = refl
+
+l_side : (t : BidiClass) → specs.is_l (specs.side t) ≡ specs.is_l t
+unfolding specs.is_l specs.side
+l_side AL = refl
+l_side AN = refl
+l_side B = refl
+l_side BN = refl
+l_side CS = refl
+l_side EN = refl
+l_side ES = refl
+l_side ET = refl
+l_side FSI = refl
+l_side L = refl
+l_side LRE = refl
+l_side LRI = refl
+l_side LRO = refl
+l_side NSM = refl
+l_side ON = refl
+l_side PDF = refl
+l_side PDI = refl
+l_side R = refl
+l_side RLE = refl
+l_side RLI = refl
+l_side RLO = refl
+l_side S = refl
+l_side WS = refl
+
+pub side_strong : (t : BidiClass) → specs.is_neutral (specs.side t) ≡ false
+unfolding specs.is_neutral specs.side
+side_strong AL = refl
+side_strong AN = refl
+side_strong B = refl
+side_strong BN = refl
+side_strong CS = refl
+side_strong EN = refl
+side_strong ES = refl
+side_strong ET = refl
+side_strong FSI = refl
+side_strong L = refl
+side_strong LRE = refl
+side_strong LRI = refl
+side_strong LRO = refl
+side_strong NSM = refl
+side_strong ON = refl
+side_strong PDF = refl
+side_strong PDI = refl
+side_strong R = refl
+side_strong RLE = refl
+side_strong RLI = refl
+side_strong RLO = refl
+side_strong S = refl
+side_strong WS = refl
+
+pub same : (a b : BidiClass) → beq (specs.is_l a) (specs.is_l b) ≡ specs.same_side a b
+same a b = agree (specs.is_l a) (specs.is_l b)
+
+pub same_as_side : (t e : BidiClass) → specs.same_side (specs.side t) e ≡ beq (specs.is_l t) (specs.is_l e)
+same_as_side t e = ap (λ it. cond it (specs.is_l e) (not (specs.is_l e))) (l_side t) ∙ sym (agree (specs.is_l t) (specs.is_l e))
+
+-- ---- What a pair encloses
+
+strong_found : (e t : BidiClass) (rest : List BidiClass) → specs.is_neutral t ≡ false → beq (specs.is_l t) (specs.is_l e) ≡ true
+    → specs.has_side e (t ∷ rest) ≡ true
+unfolding specs.has_side
+strong_found e t rest strong hit =
+    ap (λ it. (not it && specs.same_side (specs.side t) e) || specs.has_side e rest) strong
+    ∙ ap (λ it. it || specs.has_side e rest) (same_as_side t e ∙ hit)
+
+strong_missed : (e t : BidiClass) (rest : List BidiClass) → specs.is_neutral t ≡ false → beq (specs.is_l t) (specs.is_l e) ≡ false
+    → specs.has_side e (t ∷ rest) ≡ specs.has_side e rest
+unfolding specs.has_side
+strong_missed e t rest strong miss =
+    ap (λ it. (not it && specs.same_side (specs.side t) e) || specs.has_side e rest) strong
+    ∙ ap (λ it. it || specs.has_side e rest) (same_as_side t e ∙ miss)
+
+neutral_missed : (e t : BidiClass) (rest : List BidiClass) → specs.is_neutral t ≡ true
+    → specs.has_side e (t ∷ rest) ≡ specs.has_side e rest
+unfolding specs.has_side
+neutral_missed e t rest neutral =
+    ap (λ it. (not it && specs.same_side (specs.side t) e) || specs.has_side e rest) neutral
+
+strong_seen : (t : BidiClass) (rest : List BidiClass) → specs.is_neutral t ≡ false → specs.has_strong (t ∷ rest) ≡ true
+unfolding specs.has_strong
+strong_seen t rest strong = ap (λ it. not it || specs.has_strong rest) strong
+
+neutral_seen : (t : BidiClass) (rest : List BidiClass) → specs.is_neutral t ≡ true
+    → specs.has_strong (t ∷ rest) ≡ specs.has_strong rest
+unfolding specs.has_strong
+neutral_seen t rest neutral = ap (λ it. not it || specs.has_strong rest) neutral
+
+or_true : (b : Bool) → b || true ≡ true
+or_true true = refl
+or_true false = refl
+
+or_false : (b : Bool) → b || false ≡ b
+or_false true = refl
+or_false false = refl
+
+last_more : (before t : BidiClass) (types : List BidiClass)
+    → specs.last_side before (types ++ [ t ])
+      ≡ cond (specs.is_neutral t) (specs.last_side before types) (specs.side t)
+unfolding specs.last_side
+last_more _ _ [] = refl
+last_more before t (u ∷ types) = last_more (cond (specs.is_neutral u) before (specs.side u)) t types
+
+one_more : (list : List BidiClass) (i j : ℕ) {t : BidiClass} → 0 < i → j ≡ i - 1 → get_elem? list j ≡ Some t
+    → take i list ≡ take j list ++ [ t ]
+one_more list i j {t = t} some_left j_is found =
+    ap (λ it. take it list) {x = i} {y = suc j} (omega only (some_left, j_is)) ∙ sym (append-nil (take (suc j) list))
+    ∙ done_as_is list j [] found
+
+mod _ (types : List BidiClass) (open_at close_at i : ℕ) (t : BidiClass) (below : i < close_at) (found : get_elem? types i ≡ Some t)
+  where
+  pub enclosed_step : drop i (take close_at types) ≡ t ∷ drop (suc i) (take close_at types)
+  enclosed_step = drop_at (take close_at types) i (at_take types close_at i below ∙ found)
+
+pub neutral-pair_direction-returns-then-is_l-is_l : needs.neutral-pair_direction-returns-then-is_l-is_l-goal
+unfolding specs.pair_direction
+neutral-pair_direction-returns-then-is_l-is_l known =
+    let types = known.args.types.now in
+    let pair = known.args.pair in
+    let e = known.args.e in
+    let t = known.element-types.value in
+    let i = known.loop-i.i in
+    let below : i < pair.1 = grind only (known.loop-i-test.is, known.fields_of-pair.is) in
+    let strong : specs.is_neutral t ≡ false = sym known.is_neutral.ensures.value ∙ known.if-not-is_neutral.is in
+    let hit : beq (specs.is_l t) (specs.is_l e) ≡ true =
+      ap (λ it. beq it (specs.is_l e)) (sym known.is_l.ensures.value)
+      ∙ ap (beq known.is_l.result) (sym known.is_l-then-not-is_neutral.ensures.value) ∙ known.if-is_l-is_l.is in
+    let whole : specs.has_side e (drop (suc pair.0) (take pair.1 types)) ≡ true =
+      known.loop-i.invariant.2
+      ∙ ap (specs.has_side e) (enclosed_step types pair.0 pair.1 i t below known.element-types.is)
+      ∙ strong_found e t (drop (suc i) (take pair.1 types)) strong hit in
+    sym
+      (ap (λ it. cond it (some e) (cond (specs.has_strong (drop (suc pair.0) (take pair.1 types))) (some (specs.last_side known.args.sos (take pair.0 types))) none)) whole)
+
+pub neutral-pair_direction-loop-i-preserved : needs.neutral-pair_direction-loop-i-preserved-goal
+neutral-pair_direction-loop-i-preserved known =
+    let types = known.args.types.now in
+    let pair = known.args.pair in
+    let e = known.args.e in
+    let t = known.element-types.value in
+    let i = known.loop-i.i in
+    let below : i < pair.1 = grind only (known.loop-i-test.is, known.fields_of-pair.is) in
+    let next : suc i ≡ known.i-2.result = omega only known.i-2.is in
+    let here = enclosed_step types pair.0 pair.1 i t below known.element-types.is in
+    let rest = drop (suc i) (take pair.1 types) in
+    let sides = known.loop-i.invariant.2 ∙ ap (specs.has_side e) here in
+    let strongs = known.loop-i.invariant.3 ∙ ap (λ it. known.loop-i.is_strong || specs.has_strong it) here in
+    let both : (specs.has_side e (t ∷ rest) ≡ specs.has_side e rest)
+        × (known.loop-i.is_strong || specs.has_strong (t ∷ rest) ≡ known.if-not-is_neutral.is_strong || specs.has_strong rest) =
+      elim known.if-not-is_neutral.branch [
+        inl way ↦
+          let strong : specs.is_neutral t ≡ false = sym known.is_neutral.ensures.value ∙ way.if-not-is_neutral.is in
+          let miss : beq (specs.is_l t) (specs.is_l e) ≡ false =
+            ap (λ it. beq it (specs.is_l e)) (sym way.is_l.ensures.value)
+            ∙ ap (beq way.is_l.result) (sym way.is_l-then-not-is_neutral.ensures.value) ∙ way.if-is_l-is_l.is in
+          (
+            strong_missed e t rest strong miss,
+            ap (λ it. known.loop-i.is_strong || it) (strong_seen t rest strong) ∙ or_true known.loop-i.is_strong
+            ∙ ap (λ it. it || specs.has_strong rest) (sym way.is_strong-is)
+          )
+      | inr way ↦
+          let neutral : specs.is_neutral t ≡ true = sym known.is_neutral.ensures.value ∙ way.if-not-is_neutral.is in
+          (
+            neutral_missed e t rest neutral,
+            ap (λ it. known.loop-i.is_strong || it) (neutral_seen t rest neutral)
+            ∙ ap (λ it. it || specs.has_strong rest) (sym way.is_strong-is)
+          )
+      ] in
+    (
+      omega only (known.loop-i.invariant.0, known.i-2.is), omega only (below, known.i-2.is),
+      sides ∙ both.0 ∙ ap (λ it. specs.has_side e (drop it (take pair.1 types))) next,
+      strongs ∙ both.1 ∙ ap (λ it. known.if-not-is_neutral.is_strong || specs.has_strong (drop it (take pair.1 types))) next
+    )
+
+mod _ (types : List BidiClass) (pair : ℕ × ℕ) (e sos : BidiClass) (is_strong : Bool) (i : ℕ) (over : pair.1 ≤ i)
+    (sides : specs.has_side e (drop (suc pair.0) (take pair.1 types)) ≡ specs.has_side e (drop i (take pair.1 types)))
+    (strongs : specs.has_strong (drop (suc pair.0) (take pair.1 types))
+      ≡ is_strong || specs.has_strong (drop i (take pair.1 types))) where
+  nothing : drop i (take pair.1 types) ≡ []
+  nothing = drop_of_length-le (take pair.1 types) (omega only (over, length-take-most pair.1 types))
+
+  pub direction_is : specs.pair_direction e sos (take pair.0 types) (drop (suc pair.0) (take pair.1 types))
+      ≡ cond is_strong (some (specs.last_side sos (take pair.0 types))) none
+  unfolding specs.pair_direction specs.has_side specs.has_strong
+  direction_is =
+      let before = specs.last_side sos (take pair.0 types) in
+      let enclosed = drop (suc pair.0) (take pair.1 types) in
+      ap (λ it. cond it (some e) (cond (specs.has_strong enclosed) (some before) none)) (sides ∙ ap (specs.has_side e) nothing)
+      ∙ ap (λ it. cond it (some before) none)
+          (strongs ∙ ap (λ it. is_strong || specs.has_strong it) nothing ∙ or_false is_strong)
+
+pub neutral-pair_direction-returns-then-not-is_strong : needs.neutral-pair_direction-returns-then-not-is_strong-goal
+neutral-pair_direction-returns-then-not-is_strong known =
+    let types = known.args.types.now in
+    let pair = known.args.pair in
+    let over : pair.1 ≤ known.loop-i.i = grind only (known.loop-i-test.is, known.fields_of-pair.is) in
+    sym
+      (direction_is types pair known.args.e known.args.sos known.loop-i.is_strong known.loop-i.i over known.loop-i.invariant.2
+        known.loop-i.invariant.3
+      ∙ ap (λ it. cond it (some (specs.last_side known.args.sos (take pair.0 types))) none) known.if-not-is_strong.is)
+
+pub neutral-pair_direction-returns-then-not-is_neutral : needs.neutral-pair_direction-returns-then-not-is_neutral-goal
+neutral-pair_direction-returns-then-not-is_neutral known =
+    let types = known.args.types.now in
+    let pair = known.args.pair in
+    let t = known.element-types.value in
+    let j = known.i-2.result in
+    let over : pair.1 ≤ known.loop-i.i = grind only (known.loop-i-test.is, known.fields_of-pair.is) in
+    let last : specs.last_side known.args.sos (take pair.0 types) ≡ known.side.result =
+      known.loop-i-2.invariant.1
+      ∙ ap (specs.last_side known.args.sos) (one_more types known.loop-i-2.i j known.loop-i-2-test.is known.i-2.is known.element-types.is)
+      ∙ last_more known.args.sos t (take j types)
+      ∙ ap (λ it. cond it (specs.last_side known.args.sos (take j types)) (specs.side t))
+          (sym known.is_neutral-2.ensures.value ∙ known.if-not-is_neutral-2.is)
+      ∙ sym known.side.ensures.value in
+    sym
+      (direction_is types pair known.args.e known.args.sos known.loop-i.is_strong known.loop-i.i over known.loop-i.invariant.2
+        known.loop-i.invariant.3
+      ∙ ap (λ it. cond it (some (specs.last_side known.args.sos (take pair.0 types))) none) known.if-not-is_strong.is
+      ∙ ap some last)
+
+pub neutral-pair_direction-loop-i-2-preserved : needs.neutral-pair_direction-loop-i-2-preserved-goal
+neutral-pair_direction-loop-i-2-preserved known =
+    let types = known.args.types.now in
+    let j = known.i-2.result in
+    let t = known.element-types.value in
+    (
+      omega only (known.loop-i-2.invariant.0, known.i-2.is),
+      known.loop-i-2.invariant.1
+      ∙ ap (specs.last_side known.args.sos) (one_more types known.loop-i-2.i j known.loop-i-2-test.is known.i-2.is known.element-types.is)
+      ∙ last_more known.args.sos t (take j types)
+      ∙ ap (λ it. cond it (specs.last_side known.args.sos (take j types)) (specs.side t))
+          (sym known.is_neutral-2.ensures.value ∙ known.if-not-is_neutral-2.is)
+    )
+
+pub neutral-pair_direction-returns : needs.neutral-pair_direction-returns-goal
+unfolding specs.last_side
+neutral-pair_direction-returns known =
+    let types = known.args.types.now in
+    let pair = known.args.pair in
+    let over : pair.1 ≤ known.loop-i.i = grind only (known.loop-i-test.is, known.fields_of-pair.is) in
+    let last : specs.last_side known.args.sos (take pair.0 types) ≡ known.args.sos =
+      known.loop-i-2.invariant.1
+      ∙ ap (λ it. specs.last_side known.args.sos (take it types)) {x = known.loop-i-2.i} {y = 0} (omega only known.loop-i-2-test.is) in
+    sym
+      (direction_is types pair known.args.e known.args.sos known.loop-i.is_strong known.loop-i.i over known.loop-i.invariant.2
+        known.loop-i.invariant.3
+      ∙ ap (λ it. cond it (some (specs.last_side known.args.sos (take pair.0 types))) none) known.if-not-is_strong.is
+      ∙ ap some last)
+
+-- ---- give
+
+give_is : (new : BidiClass) (place : ℕ) (types : List BidiClass) (text : List ℕ) → place < length types → place < length text
+    → specs.give new place types text
+      ≡ take (suc place) (set types place new) ++ specs.marks_too new (drop (suc place) types) (drop (suc place) text)
+unfolding specs.give
+give_is _ _ [] _ below _ = absurd (omega only below)
+give_is _ _ (_ ∷ _) [] _ below = absurd (omega only below)
+give_is _ zero (_ ∷ _) (_ ∷ _) _ _ = refl
+give_is new (suc place) (t ∷ types) (_ ∷ text) below below' =
+    ap (λ it. t ∷ it) (give_is new place types text (omega only below) (omega only below'))
+
+marks_length : (new : BidiClass) (types : List BidiClass) (text : List ℕ)
+    → length (specs.marks_too new types text) ≡ length types
+unfolding specs.marks_too
+marks_length _ [] _ = refl
+marks_length _ (_ ∷ _) [] = refl
+marks_length new (t ∷ types) (c ∷ text) =
+    split (specs.is_nsm (specs.class_of c))
+      (λ is. ap (λ it. length (cond it (new ∷ specs.marks_too new types text) (t ∷ types))) is
+        ∙ omega only (marks_length new types text))
+      (λ is. ap (λ it. length (cond it (new ∷ specs.marks_too new types text) (t ∷ types))) is)
+
+pub give_length : (new : BidiClass) (place : ℕ) (types : List BidiClass) (text : List ℕ)
+    → length (specs.give new place types text) ≡ length types
+unfolding specs.give
+give_length _ _ [] _ = refl
+give_length _ _ (_ ∷ _) [] = refl
+give_length new zero (_ ∷ types) (_ ∷ text) = omega only (marks_length new types text)
+give_length new (suc place) (_ ∷ types) (_ ∷ text) = omega only (give_length new place types text)
+
+marks_step : (new t : BidiClass) (types : List BidiClass) (c : ℕ) (text : List ℕ) → specs.is_nsm (specs.class_of c) ≡ true
+    → specs.marks_too new (t ∷ types) (c ∷ text) ≡ new ∷ specs.marks_too new types text
+unfolding specs.marks_too
+marks_step new t types c text is = ap (λ it. cond it (new ∷ specs.marks_too new types text) (t ∷ types)) is
+
+marks_stop : (new : BidiClass) (types : List BidiClass) (text : List ℕ) (i : ℕ)
+    → (length types ≤ i) ⊎ ((c : ℕ) × (get_elem? text i ≡ Some c) × (specs.is_nsm (specs.class_of c) ≡ false))
+    → specs.marks_too new (drop i types) (drop i text) ≡ drop i types
+unfolding specs.marks_too
+marks_stop new types text i (inl over) =
+    let none_left = drop_of_length-le types over in
+    ap (λ it. specs.marks_too new it (drop i text)) none_left ∙ sym none_left
+marks_stop new types text i (inr there) =
+    ap (specs.marks_too new (drop i types)) (drop_at text i there.1) ∙ stops (drop i types)
+  where
+    stops : (types : List BidiClass) → specs.marks_too new types (there.0 ∷ drop (suc i) text) ≡ types
+    stops [] = refl
+    stops (t ∷ types) = ap (λ it. cond it (new ∷ specs.marks_too new types (drop (suc i) text)) (t ∷ types)) there.2
+
+pub neutral-give-loop-i-init : needs.neutral-give-loop-i-init-goal
+neutral-give-loop-i-init known =
+    let old = known.args.types.old in
+    let place = known.args.place in
+    let t = known.args.t in
+    let text = known.args.text.now in
+    let now : known.borrow-deref_mut.new ≡ set old place t = grind only (known.deref_mut.ensures, known.end-value) in
+    let next : suc place ≡ known.i.result = omega only known.i.is in
+    let below : place < length old = grind only known.requires in
+    (
+      omega only (below, ap length now, length-set old place t, known.i.is),
+      ap length now ∙ length-set old place t,
+      give_is t place old text below known.requires.1
+      ∙ ap (λ it. take (suc place) (set old place t) ++ specs.marks_too t it (drop (suc place) text)) (sym (left_after old place t))
+      ∙ ap (λ it. take (suc place) it ++ specs.marks_too t (drop (suc place) it) (drop (suc place) text)) (sym now)
+      ∙ ap (λ it. take it known.borrow-deref_mut.new ++ specs.marks_too t (drop it known.borrow-deref_mut.new) (drop it text)) next
+    )
+
+pub neutral-give-loop-i-preserved : needs.neutral-give-loop-i-preserved-goal
+neutral-give-loop-i-preserved known =
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let t = known.args.t in
+    let text = known.args.text.now in
+    let new = known.borrow-deref_mut-then-is_nsm.new in
+    let is : specs.is_nsm (specs.class_of known.element-text.value) ≡ true =
+      ap specs.is_nsm (sym known.bidi_class.ensures.value) ∙ sym known.is_nsm.ensures.value ∙ known.if-is_nsm.is in
+    let now : new ≡ set list i t = grind only (known.deref_mut-then-is_nsm.ensures, known.end-value-2) in
+    let step =
+      pass_on list new i known.i-2.result known.element-value-2.value t (specs.give t known.args.place known.args.types.old text)
+        (λ types. specs.marks_too t types (drop i text)) (λ types. specs.marks_too t types (drop (suc i) text))
+        (grind only (known.deref_mut-then-is_nsm.ensures, known.element-value-2.is)) known.i-2.is now known.loop-i.invariant.2
+        (ap (specs.marks_too t (known.element-value-2.value ∷ drop (suc i) list)) (drop_at text i known.element-text.is)
+        ∙ marks_step t known.element-value-2.value (drop (suc i) list) known.element-text.value (drop (suc i) text) is) in
+    (
+      step.0, ap length now ∙ length-set list i t ∙ known.loop-i.invariant.1,
+      step.1
+      ∙ ap (λ it. take known.i-2.result new ++ specs.marks_too t (drop known.i-2.result new) (drop it text)) {x = suc i} {y = known.i-2.result}
+          (omega only known.i-2.is)
+    )
+
+pub neutral-give-returns : needs.neutral-give-returns-goal
+neutral-give-returns known =
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let t = known.args.t in
+    let text = known.args.text.now in
+    let stop : (length list ≤ i) ⊎ ((c : ℕ) × (get_elem? text i ≡ Some c) × (specs.is_nsm (specs.class_of c) ≡ false)) =
+      elim known.not-then-i-len.branch [
+        inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+      | inr way ↦
+          inr (way.element-text.value, way.element-text.is,
+            ap specs.is_nsm (sym way.bidi_class.ensures.value) ∙ sym way.is_nsm.ensures.value ∙ way.if-is_nsm.is)
+      ] in
+    known.end-types
+    ∙ sym (known.loop-i.invariant.2 ∙ ap (λ it. take i list ++ it) (marks_stop t list text i stop) ∙ take-append-drop i list)
+
+-- ---- N0
+
+below_at : (n : ℕ) (pairs : List (ℕ × ℕ)) (k : ℕ) {pair : ℕ × ℕ} → PairsBelow n (drop k pairs) → get_elem? pairs k ≡ Some pair
+    → (pair.0 < pair.1) × (pair.1 < n) × PairsBelow n (drop (suc k) pairs)
+below_at n pairs k all found = subst (PairsBelow n) (drop_at pairs k found) all
+
+pub neutral-n0-loop-k-init : needs.neutral-n0-loop-k-init-goal
+unfolding specs.n0
+neutral-n0-loop-k-init known =
+    let old = known.args.types.old in
+    let same_list : known.deref.result.now ≡ old = grind only known.deref.ensures.value in
+    (
+      omega, refl, subst (λ it. PairsBelow (length it) known.bracket_pairs-pairs.result) same_list known.bracket_pairs-pairs.ensures.places,
+      ap (λ it. specs.resolve_pairs known.args.e known.args.sos known.args.text.now it old)
+        (sym (known.bracket_pairs-pairs.ensures.value ∙ ap (λ it. specs.bracket_pairs 0 [] [] it known.args.text.now) same_list))
+    )
+
+pub neutral-n0-pair_direction-requires : needs.neutral-n0-pair_direction-requires-goal
+neutral-n0-pair_direction-requires known =
+    let here = below_at (length known.loop-k.types) known.bracket_pairs-pairs.result known.loop-k.k {pair = known.element-value.value} known.loop-k.invariant.2
+      (grind only (known.deref-pair.ensures.value, known.element-value.is)) in
+    (here.0, subst (λ it. known.element-value.value.1 < length it) (grind only known.deref-2.ensures.value) here.1)
+
+pub neutral-n0-give-requires : needs.neutral-n0-give-requires-goal
+neutral-n0-give-requires known =
+    let here = below_at (length known.loop-k.types) known.bracket_pairs-pairs.result known.loop-k.k {pair = known.element-value.value} known.loop-k.invariant.2
+      (grind only (known.deref-pair.ensures.value, known.element-value.is)) in
+    let size = known.loop-k.invariant.1 ∙ known.requires in
+    (size, grind only (here.0, here.1, size, known.fields_of-pair.is))
+
+pub neutral-n0-give-in-Some-requires : needs.neutral-n0-give-in-Some-requires-goal
+neutral-n0-give-in-Some-requires known =
+    let here = below_at (length known.loop-k.types) known.bracket_pairs-pairs.result known.loop-k.k {pair = known.element-value.value} known.loop-k.invariant.2
+      (grind only (known.deref-pair.ensures.value, known.element-value.is)) in
+    let size = known.loop-k.invariant.1 ∙ known.requires in
+    (
+      ap length known.give.ensures.value
+      ∙ give_length known.in-Some.field-0 known.fields_of-pair.opening known.loop-k.types known.args.text.now ∙ size,
+      grind only (here.1, size, known.fields_of-pair.is)
+    )
+
+pub neutral-n0-loop-k-preserved : needs.neutral-n0-loop-k-preserved-goal
+unfolding specs.resolve_pairs specs.resolve_pair
+neutral-n0-loop-k-preserved known =
+    let pairs = known.bracket_pairs-pairs.result in
+    let k = known.loop-k.k in
+    let old = known.loop-k.types in
+    let new = known.after-match-pair_direction.types in
+    let text = known.args.text.now in
+    let e = known.args.e in
+    let sos = known.args.sos in
+    let pair = known.element-value.value in
+    let found : get_elem? pairs k ≡ Some pair = grind only (known.deref-pair.ensures.value, known.element-value.is) in
+    let next : suc k ≡ known.k.result = omega only known.k.is in
+    let here = below_at (length old) pairs k known.loop-k.invariant.2 found in
+    let direction = specs.pair_direction e sos (take pair.0 old) (drop (suc pair.0) (take pair.1 old)) in
+    let direction_is : known.pair_direction.result ≡ direction =
+      known.pair_direction.ensures.value
+      ∙ ap (λ it. specs.pair_direction e sos (take pair.0 it) (drop (suc pair.0) (take pair.1 it))) (grind only known.deref-2.ensures.value) in
+    let both : (new ≡ specs.resolve_pair e sos text pair old) × (length new ≡ length old) =
+      elim known.after-match-pair_direction.branch [
+        inl way ↦
+          let t = way.in-Some.field-0 in
+          let opening : known.fields_of-pair.opening ≡ pair.0 = grind only known.fields_of-pair.is in
+          let closing : known.fields_of-pair.closing ≡ pair.1 = grind only known.fields_of-pair.is in
+          let now : new ≡ specs.give t pair.1 (specs.give t pair.0 old text) text =
+            way.types-is ∙ way.give-in-Some.ensures.value
+            ∙ ap (λ it. specs.give t it way.borrow-give.new text) closing
+            ∙ ap (λ it. specs.give t pair.1 it text) (way.give.ensures.value ∙ ap (λ it. specs.give t it old text) opening) in
+          (
+            now ∙ sym (ap (λ it. elim it [ some new ↦ specs.give new pair.1 (specs.give new pair.0 old text) text | none ↦ old ])
+              (sym direction_is ∙ way.in-Some.is)),
+            ap length now ∙ give_length t pair.1 (specs.give t pair.0 old text) text ∙ give_length t pair.0 old text
+          )
+      | inr way ↦
+          (
+            way.types-is ∙ sym (ap (λ it. elim it [ some new ↦ specs.give new pair.1 (specs.give new pair.0 old text) text | none ↦ old ])
+              (sym direction_is ∙ way.in-None.is)),
+            ap length way.types-is
+          )
+      ] in
+    (
+      omega only (known.loop-k-test.is, known.len.ensures.value, known.k.is), both.1 ∙ known.loop-k.invariant.1,
+      subst (λ it. PairsBelow it (drop known.k.result pairs)) (sym both.1)
+        (subst (λ it. PairsBelow (length old) (drop it pairs)) next here.2),
+      known.loop-k.invariant.3 ∙ ap (λ it. specs.resolve_pairs e sos text it old) (drop_at pairs k found)
+      ∙ ap (specs.resolve_pairs e sos text (drop (suc k) pairs)) (sym both.0)
+      ∙ ap (λ it. specs.resolve_pairs e sos text (drop it pairs) new) next
+    )
+
+pub neutral-n0-returns : needs.neutral-n0-returns-goal
+unfolding specs.resolve_pairs
+neutral-n0-returns known =
+    let over : length known.bracket_pairs-pairs.result ≤ known.loop-k.k = omega only (known.loop-k-test.is, known.len.ensures.value) in
+    known.end-types
+    ∙ sym
+        (known.loop-k.invariant.3
+        ∙ ap (λ it. specs.resolve_pairs known.args.e known.args.sos known.args.text.now it known.loop-k.types)
+            (drop_of_length-le known.bracket_pairs-pairs.result over))
+
+-- ---- N1 and N2
+
+mod _ (e before eos : BidiClass) (strong : specs.is_neutral before ≡ false) where
+  abbrev given : List BidiClass → BidiClass
+  given rest = cond (specs.same_side before (specs.side_after eos rest)) before e
+
+  after_run : (run rest : List BidiClass) → AllAre specs.is_neutral run
+      → specs.side_after eos (run ++ rest) ≡ specs.side_after eos rest
+  unfolding specs.side_after
+  after_run [] _ _ = refl
+  after_run (t ∷ run) rest all =
+      ap (λ it. cond it (specs.side_after eos (run ++ rest)) (specs.side t)) all.0 ∙ after_run run rest all.1
+
+  one_neutral : (same : Bool) (t : BidiClass) → specs.is_neutral t ≡ true
+      → cond (specs.is_neutral (cond same before t)) e (cond same before t) ≡ cond same before e
+  one_neutral true _ _ = ap (λ it. cond it e before) strong
+  one_neutral false t neutral = ap (λ it. cond it e t) neutral
+
+  pub neutrals_become : (run rest : List BidiClass) → AllAre specs.is_neutral run
+      → specs.n2 e (specs.n1 before eos (run ++ rest)) ≡ replicate (length run) (given rest) ++ specs.n2 e (specs.n1 before eos rest)
+  unfolding specs.n1 specs.n2 replicate
+  neutrals_become [] _ _ = refl
+  neutrals_become (t ∷ run) rest all =
+      let same = specs.same_side before (specs.side_after eos (run ++ rest)) in
+      ap (λ it. specs.n2 e (cond it (cond same before t ∷ specs.n1 before eos (run ++ rest)) (t ∷ specs.n1 (specs.side t) eos (run ++ rest)))) all.0
+      ∙ ap (λ it. it ∷ specs.n2 e (specs.n1 before eos (run ++ rest)))
+          (one_neutral same t all.0 ∙ ap (λ it. cond (specs.same_side before it) before e) (after_run run rest all.1))
+      ∙ ap (λ it. given rest ∷ it) (neutrals_become run rest all.1)
+
+  pub strong_stays : (t : BidiClass) (rest : List BidiClass) → specs.is_neutral t ≡ false
+      → specs.n2 e (specs.n1 before eos (t ∷ rest)) ≡ t ∷ specs.n2 e (specs.n1 (specs.side t) eos rest)
+  unfolding specs.n1 specs.n2
+  strong_stays t rest is =
+      ap (λ it. specs.n2 e (cond it (cond (specs.same_side before (specs.side_after eos rest)) before t ∷ specs.n1 before eos rest) (t ∷ specs.n1 (specs.side t) eos rest))) is
+      ∙ ap (λ it. cond it e t ∷ specs.n2 e (specs.n1 (specs.side t) eos rest)) is
+
+after_there : (eos : BidiClass) (list : List BidiClass) (end : ℕ) {t : BidiClass} → get_elem? list end ≡ Some t
+    → specs.is_neutral t ≡ false → specs.side_after eos (drop end list) ≡ specs.side t
+unfolding specs.side_after
+after_there eos list end {t = t} found strong =
+    ap (specs.side_after eos) (drop_at list end found)
+    ∙ ap (λ it. cond it (specs.side_after eos (drop (suc end) list)) (specs.side t)) strong
+
+after_nothing : (eos : BidiClass) (list : List BidiClass) (end : ℕ) → length list ≤ end
+    → specs.side_after eos (drop end list) ≡ eos
+unfolding specs.side_after
+after_nothing eos list end long = ap (specs.side_after eos) (drop_of_length-le list long)
+
+pub neutral-n1_n2-loop-i-preserved : needs.neutral-n1_n2-loop-i-preserved-goal
+neutral-n1_n2-loop-i-preserved known =
+    let args = known.args in
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let t = known.element-value.value in
+    let found : get_elem? list i ≡ Some t = grind only (known.deref-t.ensures.value, known.element-value.is) in
+    let strong : specs.is_neutral t ≡ false = sym known.is_neutral.ensures.value ∙ known.if-not-is_neutral.is in
+    let rest = λ (it : List BidiClass). specs.n2 args.e (specs.n1 known.side-before.result args.eos it) in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    (
+      omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+      ap specs.is_neutral known.side-before.ensures.value ∙ side_strong t,
+      known.loop-i.invariant.2
+      ∙ ap (λ it. take i list ++ specs.n2 args.e (specs.n1 known.loop-i.before args.eos it)) (drop_at list i found)
+      ∙ ap (λ it. take i list ++ it) (strong_stays args.e known.loop-i.before args.eos known.loop-i.invariant.1 t (drop (suc i) list) strong)
+      ∙ ap (λ it. take i list ++ t ∷ specs.n2 args.e (specs.n1 it args.eos (drop (suc i) list))) (sym known.side-before.ensures.value)
+      ∙ sym (done_as_is list i (rest (drop (suc i) list)) found)
+      ∙ ap (λ it. take it list ++ rest (drop it list)) next
+    )
+
+pub neutral-n1_n2-loop-end-init : needs.neutral-n1_n2-loop-end-init-goal
+neutral-n1_n2-loop-end-init known =
+    stretch_starts specs.is_neutral known.loop-i.types known.loop-i.i known.end.result {t = known.element-value.value}
+      (grind only (known.deref-t.ensures.value, known.element-value.is))
+      (sym known.is_neutral.ensures.value ∙ known.if-not-is_neutral.is) known.end.is
+
+pub neutral-n1_n2-loop-end-preserved : needs.neutral-n1_n2-loop-end-preserved-goal
+neutral-n1_n2-loop-end-preserved known =
+    stretch_grows specs.is_neutral known.loop-i.types known.loop-i.i known.loop-end.end known.end-2.result
+      {t = known.element-value-2.value} known.loop-end.invariant
+      (grind only (known.deref.ensures.value, known.element-value-2.is))
+      (sym known.is_neutral-then-end-len.ensures.value ∙ known.if-is_neutral.is) known.end-2.is
+
+pub neutral-n1_n2-loop-i-preserved-2 : needs.neutral-n1_n2-loop-i-preserved-2-goal
+neutral-n1_n2-loop-i-preserved-2 known =
+    let args = known.args in
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let end = known.loop-end.end in
+    let before = known.loop-i.before in
+    let after = known.if-end-len-2.after in
+    let stretch = known.loop-end.invariant in
+    let order : i ≤ end = omega only stretch.0 in
+    let new = known.if-is_l-is_l.value in
+    let run = take (end - i) (drop i list) in
+    let rest = drop end list in
+    let after_is : specs.side_after args.eos rest ≡ after =
+      elim known.if-end-len-2.branch [
+        inl way ↦
+          elim known.not-then-end-len.branch [
+            inl stop ↦ absurd (omega only (stop.if-end-len.is, way.if-end-len-2.is, known.len-2.ensures.value, known.len-3.ensures.value))
+          | inr stop ↦
+              let same_type : way.element-value-2.value ≡ stop.element-value-2.value =
+                grind only (way.deref-then-end-len.ensures.value, way.element-value-2.is, stop.deref.ensures.value, stop.element-value-2.is) in
+              after_there args.eos list end {t = stop.element-value-2.value} (grind only (stop.deref.ensures.value, stop.element-value-2.is))
+                (sym stop.is_neutral-then-end-len.ensures.value ∙ stop.if-is_neutral.is)
+              ∙ ap specs.side (sym same_type) ∙ sym way.side-after.ensures.value ∙ sym way.after-is
+          ]
+      | inr way ↦
+          after_nothing args.eos list end (omega only (way.if-end-len-2.is, known.len-3.ensures.value)) ∙ sym way.after-is
+      ] in
+    let agrees : specs.same_side before (specs.side_after args.eos rest) ≡ beq known.is_l.result known.is_l-2.result =
+      ap (specs.same_side before) after_is ∙ sym (same before after)
+      ∙ ap (λ it. beq it (specs.is_l after)) (sym known.is_l.ensures.value) ∙ ap (beq known.is_l.result) (sym known.is_l-2.ensures.value) in
+    let new_is : cond (specs.same_side before (specs.side_after args.eos rest)) before args.e ≡ new =
+      elim known.if-is_l-is_l.branch [
+        inl way ↦ ap (λ it. cond it before args.e) (agrees ∙ way.if-is_l-is_l.is) ∙ sym way.value-is
+      | inr way ↦ ap (λ it. cond it before args.e) (agrees ∙ way.if-is_l-is_l.is) ∙ sym way.value-is
+      ] in
+    let now : known.borrow-fill.new ≡ filled list i end new = known.fill.ensures.value in
+    let go_on = λ (it : List BidiClass). specs.n2 args.e (specs.n1 before args.eos it) in
+    (
+      omega only (stretch.1, ap length now, filled_length list i end new order stretch.1), known.loop-i.invariant.1,
+      known.loop-i.invariant.2 ∙ ap (λ it. take i list ++ go_on it) (run_and_rest list i end order)
+      ∙ ap (λ it. take i list ++ it) (neutrals_become args.e before args.eos known.loop-i.invariant.1 run rest stretch.2)
+      ∙ ap (λ it. take i list ++ (replicate it (cond (specs.same_side before (specs.side_after args.eos rest)) before args.e) ++ go_on rest))
+          (run_length list i end stretch.1)
+      ∙ ap (λ it. take i list ++ (replicate (end - i) it ++ go_on rest)) new_is
+      ∙ sym (filled_front list i end new order stretch.1 (go_on rest))
+      ∙ ap (λ it. take end (filled list i end new) ++ go_on it) (sym (filled_back list i end new order stretch.1))
+      ∙ ap (λ it. take end it ++ go_on (drop end it)) (sym now)
+    )
+
+pub neutral-n1_n2-returns : needs.neutral-n1_n2-returns-goal
+unfolding specs.n1 specs.n2
+neutral-n1_n2-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.n2 known.args.e (specs.n1 known.args.sos known.args.eos known.args.types.old))
+        (λ it. specs.n2 known.args.e (specs.n1 known.loop-i.before known.args.eos it))
+        known.loop-i-test.is known.len.ensures.value known.loop-i.invariant.2 refl

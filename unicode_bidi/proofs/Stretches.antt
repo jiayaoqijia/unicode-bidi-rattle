@@ -1,0 +1,272 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Stretches of a list of types that are all of one kind.
+mod Stretches where
+
+use Rattle.unicode_bidi.specs as specs
+from Rattle.unicode_bidi.crate.proofs.Lists use done_as_is
+from Rattle.unicode_bidi.specs.Laws use AllAre
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use
+    AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, NSM, ON, PDF, PDI, R, RLE, RLI, RLO, S, WS,
+    class-BidiClass as BidiClass
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-add, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+pub drop_elem : {A : Type 0} (list : List A) (i j : ℕ) → get_elem? (drop i list) j ≡ get_elem? list (i + j)
+drop_elem list zero j = ap (get_elem? list) omega
+drop_elem [] (suc _) _ = refl
+drop_elem (x ∷ list) (suc i) j =
+    drop_elem list i j ∙ ap (get_elem? (x ∷ list)) {x = suc (i + j)} {y = suc i + j} omega
+
+pub run_and_rest : {A : Type 0} (list : List A) (i end : ℕ) → i ≤ end
+    → drop i list ≡ take (end - i) (drop i list) ++ drop end list
+run_and_rest list i end less =
+    sym (take-append-drop (end - i) (drop i list))
+    ∙ ap (λ it. take (end - i) (drop i list) ++ it) (
+      drop-drop (end - i) i list ∙ ap (λ it. drop it list) {x = i + (end - i)} {y = end} (omega only less))
+
+pub run_length : {A : Type 0} (list : List A) (i end : ℕ) → end ≤ length list → length (take (end - i) (drop i list)) ≡ end - i
+run_length list i end short =
+    length-take_of_le (end - i) (drop i list) (omega only (short, length-drop i list))
+
+abbrev pub filled : {A : Type 0} → (list : List A) (start end : ℕ) → A → List A
+filled list start end t = take start list ++ (replicate (end - start) t ++ drop end list)
+
+mod _ {A : Type 0} (list : List A) (start end : ℕ) (t : A) (order : start ≤ end) (short : end ≤ length list) where
+  front : List A
+  front = take start list ++ replicate (end - start) t
+
+  front_length : length front ≡ end
+  unfolding front
+  front_length =
+      omega only
+        (order, short, length-append (take start list) (replicate (end - start) t), length-replicate (end - start) t,
+        length-take_of_le start list (omega only (order, short)))
+
+  regroup : filled list start end t ≡ front ++ drop end list
+  unfolding front
+  regroup = sym (append_assoc (take start list) (replicate (end - start) t) (drop end list))
+
+  pub filled_front : (rest : List A) → take end (filled list start end t) ++ rest ≡ take start list ++ (replicate (end - start) t ++ rest)
+  unfolding front
+  filled_front rest =
+      ap (λ it. take end it ++ rest) regroup ∙ ap (λ it. take it (front ++ drop end list) ++ rest) (sym front_length)
+      ∙ ap (λ it. it ++ rest) (take_left front (drop end list)) ∙ append_assoc (take start list) (replicate (end - start) t) rest
+
+  pub filled_back : drop end (filled list start end t) ≡ drop end list
+  filled_back =
+      ap (drop end) regroup ∙ ap (λ it. drop it (front ++ drop end list)) (sym front_length) ∙ drop_left front (drop end list)
+
+  pub filled_length : length (filled list start end t) ≡ length list
+  filled_length =
+      omega only (ap length regroup, length-append front (drop end list), front_length, length-drop end list, short)
+
+fill_at : {A : Type 0} (list : List A) (i : ℕ) (t : A) → i < length list
+    → set (replicate i t ++ drop i list) i t ≡ replicate (suc i) t ++ drop (suc i) list
+unfolding replicate
+fill_at [] _ _ below = absurd (omega only below)
+fill_at (_ ∷ _) zero _ _ = refl
+fill_at (_ ∷ list) (suc i) t below = ap (λ it. t ∷ it) (fill_at list i t (omega only below))
+
+pub fill_more : {A : Type 0} (list : List A) (start i : ℕ) (t : A) → start ≤ i → i < length list
+    → set (filled list start i t) i t ≡ filled list start (suc i) t
+fill_more list zero i t _ below =
+    ap (λ it. set (replicate it t ++ drop i list) i t) {x = i - 0} {y = i} omega ∙ fill_at list i t below
+    ∙ ap (λ it. replicate it t ++ drop (suc i) list) {x = suc i} {y = suc i - 0} omega
+fill_more [] (suc _) _ _ _ below = absurd (omega only below)
+fill_more (_ ∷ _) (suc _) zero _ order _ = absurd (omega only order)
+fill_more (x ∷ list) (suc start) (suc i) t order below =
+    ap (λ it. x ∷ set (take start list ++ (replicate it t ++ drop i list)) i t) {x = suc i - suc start} {y = i - start} omega
+    ∙ ap (λ it. x ∷ it) (fill_more list start i t (omega only order) (omega only below))
+    ∙ ap (λ it. x ∷ take start list ++ (replicate it t ++ drop (suc i) list)) {x = suc i - start} {y = suc (suc i) - suc start}
+        omega
+
+pub front_too : {A : Type 0} (list : List A) (i end : ℕ) → i ≤ end → take i list ++ take (end - i) (drop i list) ≡ take end list
+front_too list i end order = sym (take-add i (end - i) list) ∙ ap (λ it. take it list) (omega only order)
+
+-- ---- Stretches
+
+all_more : (is : BidiClass → Bool) (list : List BidiClass) (n : ℕ) {t : BidiClass} → AllAre is (take n list)
+    → get_elem? list n ≡ Some t → is t ≡ true → AllAre is (take (suc n) list)
+all_more _ [] _ _ found _ = absurd (grind only found)
+all_more is (_ ∷ _) zero _ found holds = (ap is (grind only found) ∙ holds, tt)
+all_more is (_ ∷ list) (suc n) all found holds = (all.0, all_more is list n all.1 found holds)
+
+pub stretch_starts : (is : BidiClass → Bool) (list : List BidiClass) (i end : ℕ) {t : BidiClass}
+    → get_elem? list i ≡ Some t → is t ≡ true → end ≡ i + 1
+    → (i < end) × (end ≤ length list) × AllAre is (take (end - i) (drop i list))
+stretch_starts is list i end found holds end_is =
+    (
+      omega only end_is, omega only (at_bound list i found, end_is),
+      subst (λ it. AllAre is (take it (drop i list))) (let one : 1 ≡ end - i = omega only end_is in one)
+        (all_more is (drop i list) 0 tt (at_drop list i ∙ found) holds)
+    )
+
+pub stretch_grows : (is : BidiClass → Bool) (list : List BidiClass) (i end next : ℕ) {t : BidiClass}
+    → (i < end) × (end ≤ length list) × AllAre is (take (end - i) (drop i list))
+    → get_elem? list end ≡ Some t → is t ≡ true → next ≡ end + 1
+    → (i < next) × (next ≤ length list) × AllAre is (take (next - i) (drop i list))
+stretch_grows is list i end next {t = t} so_far found holds next_is =
+    let here : get_elem? (drop i list) (end - i) ≡ Some t =
+      drop_elem list i (end - i) ∙ ap (get_elem? list) {x = i + (end - i)} {y = end} (omega only so_far.0) ∙ found in
+    (
+      omega only (so_far.0, next_is), omega only (at_bound list end found, next_is),
+      subst (λ it. AllAre is (take it (drop i list)))
+        (let more : suc (end - i) ≡ next - i = omega only (so_far.0, next_is) in more)
+        (all_more is (drop i list) (end - i) so_far.2 here holds)
+    )
+
+-- ---- W5
+
+pub et_isn't_en : (t : BidiClass) → specs.is_et t ≡ true → specs.is_en t ≡ false
+unfolding specs.is_et specs.is_en
+et_isn't_en AL _ = refl
+et_isn't_en AN _ = refl
+et_isn't_en B _ = refl
+et_isn't_en BN _ = refl
+et_isn't_en CS _ = refl
+et_isn't_en EN is = absurd (grind only is)
+et_isn't_en ES _ = refl
+et_isn't_en ET _ = refl
+et_isn't_en FSI _ = refl
+et_isn't_en L _ = refl
+et_isn't_en LRE _ = refl
+et_isn't_en LRI _ = refl
+et_isn't_en LRO _ = refl
+et_isn't_en NSM _ = refl
+et_isn't_en ON _ = refl
+et_isn't_en PDF _ = refl
+et_isn't_en PDI _ = refl
+et_isn't_en R _ = refl
+et_isn't_en RLE _ = refl
+et_isn't_en RLI _ = refl
+et_isn't_en RLO _ = refl
+et_isn't_en S _ = refl
+et_isn't_en WS _ = refl
+
+pub w5_previous : (p q : BidiClass) (types : List BidiClass) → specs.is_en p ≡ specs.is_en q → specs.w5 p types ≡ specs.w5 q types
+unfolding specs.w5
+w5_previous _ _ [] _ = refl
+w5_previous p q (t ∷ types) same =
+    ap (λ it. let new = cond (specs.is_et t && (it || specs.reaches_number types)) EN t in new ∷ specs.w5 new types) same
+
+en_is : specs.is_en EN ≡ true
+unfolding specs.is_en
+en_is = refl
+
+numbers_after : (run rest : List BidiClass) → AllAre specs.is_et run
+    → specs.w5 EN (run ++ rest) ≡ replicate (length run) EN ++ specs.w5 EN rest
+unfolding specs.w5 replicate
+numbers_after [] _ _ = refl
+numbers_after (t ∷ run) rest all =
+    let new : cond (specs.is_et t && (specs.is_en EN || specs.reaches_number (run ++ rest))) EN t ≡ EN =
+      grind_qf only (all.0, en_is) in
+    ap (λ it. it ∷ specs.w5 it (run ++ rest)) new ∙ ap (λ it. EN ∷ it) (numbers_after run rest all.1)
+
+reaches : (run rest : List BidiClass) → AllAre specs.is_et run
+    → specs.reaches_number (run ++ rest) ≡ specs.reaches_number rest
+unfolding specs.reaches_number
+reaches [] _ _ = refl
+reaches (t ∷ run) rest all = grind_qf only (all.0, et_isn't_en t all.0, reaches run rest all.1)
+
+pub ets_become : (p : BidiClass) (run rest : List BidiClass) → AllAre specs.is_et run → 0 < length run
+    → specs.is_en p || specs.reaches_number rest ≡ true
+    → specs.w5 p (run ++ rest) ≡ replicate (length run) EN ++ specs.w5 EN rest
+unfolding specs.w5 replicate
+ets_become _ [] _ _ some _ = absurd (omega only some)
+ets_become p (t ∷ run) rest all _ number =
+    let new : cond (specs.is_et t && (specs.is_en p || specs.reaches_number (run ++ rest))) EN t ≡ EN =
+      grind_qf only (all.0, number, reaches run rest all.1) in
+    ap (λ it. it ∷ specs.w5 it (run ++ rest)) new ∙ ap (λ it. EN ∷ it) (numbers_after run rest all.1)
+
+pub ets_stay : (p : BidiClass) (run rest : List BidiClass) → AllAre specs.is_et run → specs.is_en p ≡ false
+    → specs.reaches_number rest ≡ false → specs.w5 p (run ++ rest) ≡ run ++ specs.w5 p rest
+unfolding specs.w5
+ets_stay _ [] _ _ _ _ = refl
+ets_stay p (t ∷ run) rest all no_number none =
+    let new : cond (specs.is_et t && (specs.is_en p || specs.reaches_number (run ++ rest))) EN t ≡ t =
+      grind_qf only (no_number, none, reaches run rest all.1) in
+    ap (λ it. it ∷ specs.w5 it (run ++ rest)) new
+    ∙ ap (λ it. t ∷ it)
+        (w5_previous t p (run ++ rest) (et_isn't_en t all.0 ∙ sym no_number) ∙ ets_stay p run rest all.1 no_number none)
+
+pub reaches_there : (list : List BidiClass) (end : ℕ) {t : BidiClass} → get_elem? list end ≡ Some t → specs.is_et t ≡ false
+    → specs.reaches_number (drop end list) ≡ specs.is_en t
+unfolding specs.reaches_number
+reaches_there list end {t = t} found isn't =
+    ap specs.reaches_number (drop_at list end found) ∙ grind_qf only isn't
+
+pub reaches_nothing : (list : List BidiClass) (end : ℕ) → length list ≤ end → specs.reaches_number (drop end list) ≡ false
+unfolding specs.reaches_number
+reaches_nothing list end long = ap specs.reaches_number (drop_of_length-le list long)
+
+-- What W5 keeps: any type before the place gives the same, if it is EN when the last one is.
+abbrev pub Numbered : (whole list : List BidiClass) (after : Bool) (i : ℕ) → Type 0
+Numbered whole list after i =
+    (previous : BidiClass) → specs.is_en previous ≡ after → whole ≡ take i list ++ specs.w5 previous (drop i list)
+
+some_type : (after : Bool) → (p : BidiClass) × (specs.is_en p ≡ after)
+unfolding specs.is_en
+some_type true = (EN, refl)
+some_type false = (ON, refl)
+
+mod _ (whole list : List BidiClass) (i end : ℕ) (after : Bool) (so_far : Numbered whole list after i)
+    (stretch : (i < end) × (end ≤ length list) × AllAre specs.is_et (take (end - i) (drop i list))) where
+
+  size : length (take (end - i) (drop i list)) ≡ end - i
+  size = run_length list i end stretch.1
+
+  pub numbers_filled : after || specs.reaches_number (drop end list) ≡ true
+      → Numbered whole (filled list i end EN) true end
+  numbers_filled number q q_is =
+      let p = some_type after in
+      let order : i ≤ end = omega only stretch.0 in
+      so_far p.0 p.1
+      ∙ ap (λ it. take i list ++ specs.w5 p.0 it) (run_and_rest list i end order)
+      ∙ ap (λ it. take i list ++ it)
+          (ets_become p.0 (take (end - i) (drop i list)) (drop end list) stretch.2 (omega only (size, stretch.0))
+            (ap (λ it. it || specs.reaches_number (drop end list)) p.1 ∙ number))
+      ∙ ap (λ it. take i list ++ (replicate it EN ++ specs.w5 EN (drop end list))) size
+      ∙ ap (λ it. take i list ++ (replicate (end - i) EN ++ it)) (w5_previous EN q (drop end list) (en_is ∙ sym q_is))
+      ∙ sym (filled_front list i end EN order stretch.1 (specs.w5 q (drop end list)))
+      ∙ ap (λ it. take end (filled list i end EN) ++ specs.w5 q it) (sym (filled_back list i end EN order stretch.1))
+
+  pub numbers_left : after ≡ false → specs.reaches_number (drop end list) ≡ false → Numbered whole list after end
+  numbers_left no_number none q q_is =
+      let order : i ≤ end = omega only stretch.0 in
+      let run = take (end - i) (drop i list) in
+      so_far q q_is
+      ∙ ap (λ it. take i list ++ specs.w5 q it) (run_and_rest list i end order)
+      ∙ ap (λ it. take i list ++ it) (ets_stay q run (drop end list) stretch.2 (q_is ∙ no_number) none)
+      ∙ sym (append_assoc (take i list) run (specs.w5 q (drop end list)))
+      ∙ ap (λ it. it ++ specs.w5 q (drop end list)) (front_too list i end order)
+
+-- A type that is no ET.
+pub number_passed : (whole list : List BidiClass) (i next : ℕ) (after : Bool) {t : BidiClass} → Numbered whole list after i
+    → get_elem? list i ≡ Some t → specs.is_et t ≡ false → next ≡ i + 1
+    → Numbered whole list (specs.is_en t) next
+unfolding specs.w5
+number_passed whole list i next after {t = t} so_far found isn't next_is q q_is =
+    let p = some_type after in
+    so_far p.0 p.1 ∙ ap (λ it. take i list ++ specs.w5 p.0 it) (drop_at list i found)
+    ∙ ap (λ it. take i list ++ it ∷ specs.w5 it (drop (suc i) list))
+        {x = cond (specs.is_et t && (specs.is_en p.0 || specs.reaches_number (drop (suc i) list))) EN t} {y = t}
+        (grind_qf only isn't)
+    ∙ ap (λ it. take i list ++ t ∷ it) (w5_previous t q (drop (suc i) list) (sym q_is))
+    ∙ sym (done_as_is list i (specs.w5 q (drop (suc i) list)) found)
+    ∙ ap (λ it. take it list ++ specs.w5 q (drop it list)) (let same : suc i ≡ next = omega only next_is in same)

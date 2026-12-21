@@ -1,0 +1,50 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Shows texts in display order, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use unicode_bidi::{BidiInfo, Direction, ParagraphBidiInfo, get_base_direction};
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+ghost { from std.List use Perm };
+
+/// A text as one line in display order. The contract says that no character gets lost and that none is added.
+#[total]
+pub fn shown(text: &str) -> String
+    ensures { (chars : List ℕ) × (result ≡ encode_all chars) × Perm (characters_of text.now) chars }
+{
+    let info = ParagraphBidiInfo::new(text, None);
+    info.reorder_line(0..text.len()).into_owned()
+}
+
+#[unconfined]
+fn main() {
+    // A Hebrew word between Latin ones, as it is stored: its first letter comes first.
+    let text = "one \u{5D0}\u{5D1}\u{5D2} two\n\u{5D0}\u{5D1} 12";
+    let info = BidiInfo::new(text, None);
+    assert!(info.paragraphs.len() == 2);
+
+    let first = &info.paragraphs[0];
+    assert!(first.level.is_ltr());
+    let line = first.range.start..first.range.end;
+    assert!(info.reorder_line(first, line) == "one \u{5D2}\u{5D1}\u{5D0} two\n");
+
+    let second = &info.paragraphs[1];
+    assert!(second.level.is_rtl());
+    let line = second.range.start..second.range.end;
+    assert!(info.reorder_line(second, line) == "12 \u{5D1}\u{5D0}");
+
+    let line = first.range.start..first.range.end;
+    let (levels, runs) = info.visual_runs(first, line);
+    assert!(levels.len() == text.len());
+    for run in &runs {
+        println!("bytes {}..{}", run.start, run.end);
+    }
+
+    assert!(get_base_direction(text) == Direction::Ltr);
+    assert!(shown("1 \u{5D0}\u{5D1}") == "\u{5D1}\u{5D0} 1");
+    println!("{}", shown("one \u{5D0}\u{5D1}\u{5D2} two"));
+}

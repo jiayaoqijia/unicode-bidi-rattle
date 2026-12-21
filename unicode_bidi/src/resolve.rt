@@ -1,0 +1,254 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The levels of one paragraph: X10, and all rules put together.
+
+use crate::class::BidiClass::{self, *};
+use crate::class::{bidi_class, is_an, is_en, is_initiator, is_l, is_removed};
+use crate::explicit::{Kept, explicit};
+use crate::neutral::{n0, n1_n2};
+use crate::runs::{NO_RUN, next_runs, run_starts};
+use crate::weak::{w1, w2, w3, w4, w5, w6, w7};
+
+ghost { from Rattle.unicode_bidi.specs.Runs use kind_at, level_at, next_from, places_in, runs_in, starts_from, units_in };
+ghost { from native.List use get_elem? };
+ghost { from std.List use map };
+
+#[inline(always)]
+fn direction_of(level: u8) -> BidiClass
+    ensures { result ≡ specs.direction_of level }
+{
+    if level % 2 == 0 { L } else { R }
+}
+
+/// I1 and I2
+#[inline(always)]
+fn implicit(level: u8, t: BidiClass) -> u8
+    requires { level ≤ 125 }
+    ensures { result ≡ specs.implicit level t }
+{
+    if level % 2 == 0 {
+        if is_l(t) {
+            level
+        } else if is_en(t) || is_an(t) {
+            level + 2
+        } else {
+            level + 1
+        }
+    } else if is_l(t) || is_en(t) || is_an(t) {
+        level + 1
+    } else {
+        level
+    }
+}
+
+/// W1 to N2, for the types of one isolating run sequence.
+fn resolve_types(types: &mut Vec<BidiClass>, text: &[char], level: u8, sos: BidiClass, eos: BidiClass)
+    requires { length types.old ≡ length text.now }
+    requires direction { specs.is_neutral sos ≡ false }
+    ensures { types.new ≡ specs.resolve_types level sos eos text.now types.old }
+{
+    w1(types, sos);
+    w2(types, sos);
+    w3(types);
+    w4(types, sos);
+    w5(types, sos);
+    w6(types);
+    w7(types, sos);
+    let e = direction_of(level);
+    n0(types, text, e, sos);
+    n1_n2(types, e, sos, eos);
+}
+
+/// Which runs come after another one in their sequence.
+fn continued_runs(next: &[usize]) -> Vec<bool>
+    requires { (runs : List (List specs.Kept)) × (next.now ≡ next_from runs 0 (length runs)) }
+    ensures size { length result ≡ length next.now }
+    ensures done {
+        (runs : List (List specs.Kept)) → next.now ≡ next_from runs 0 (length runs)
+          → (m : ℕ) → m < length runs → get_elem? result m ≡ Some (specs.is_continued runs m m)
+    }
+{
+    let mut continued = vec![false; next.len()];
+    let mut k = 0;
+    while k < next.len() {
+        if next[k] < continued.len() {
+            continued[next[k]] = true;
+        }
+        k += 1;
+    }
+    continued
+}
+
+/// The isolating run sequence at hand: the types, the characters and the places of its units.
+#[derive(Drop)]
+struct Sequence {
+    types: Vec<BidiClass>,
+    text: Vec<char>,
+    places: Vec<usize>,
+}
+
+/// Adds the units of one level run.
+fn add_run(sequence: &mut Sequence, units: &[Kept], start: usize, end: usize)
+    requires { (start ≤ end) × (end ≤ length units.now) }
+    ensures types { sequence.new.types ≡ sequence.old.types ++ map (λ u. u.type) (specs.part start end units.now) }
+    ensures text { sequence.new.text ≡ sequence.old.text ++ map (λ u. u.char) (specs.part start end units.now) }
+    ensures places { sequence.new.places ≡ sequence.old.places ++ specs.count_from start (end - start) }
+{
+    let mut i = start;
+    while i < end {
+        let unit = units[i];
+        sequence.types.push(unit.t);
+        sequence.text.push(unit.c);
+        sequence.places.push(i);
+        i += 1;
+    }
+}
+
+/// Collects the units of the sequence that starts with a run, and gives its last run.
+fn collect(sequence: &mut Sequence, units: &[Kept], starts: &[usize], next: &[usize], first: usize) -> usize
+    requires starts { starts.now ≡ starts_from 0 (specs.level_runs units.now) }
+    requires next { next.now ≡ next_from (specs.level_runs units.now) 0 (length (specs.level_runs units.now)) }
+    requires below { first < length (specs.level_runs units.now) }
+    requires empty { (sequence.old.types ≡ []) × (sequence.old.text ≡ []) × (sequence.old.places ≡ []) }
+    ensures types { sequence.new.types ≡ map (λ u. u.type) (units_in units.now first) }
+    ensures text { sequence.new.text ≡ map (λ u. u.char) (units_in units.now first) }
+    ensures places { sequence.new.places ≡ places_in units.now first }
+    ensures last { result ≡ specs.last_run first (runs_in units.now first) }
+    ensures below { result < length (specs.level_runs units.now) }
+{
+    let mut run = first;
+    loop {
+        add_run(sequence, units, starts[run], starts[run + 1]);
+        if next[run] == NO_RUN {
+            return run;
+        }
+        run = next[run];
+    }
+}
+
+/// Puts the levels that I1 and I2 give at their places.
+fn write_levels(levels: &mut [u8], places: &[usize], types: &[BidiClass], level: u8)
+    requires low { level ≤ 125 }
+    requires below { specs.AllBelow (length levels.old) places.now }
+    requires same { length types.now ≡ length places.now }
+    ensures done { levels.new ≡ specs.put places.now (map (specs.implicit level) types.now) levels.old }
+    ensures bounded { specs.AtMost 126 levels.old → specs.AtMost 126 levels.new }
+{
+    let mut i = 0;
+    while i < places.len() {
+        levels[places[i]] = implicit(level, types[i]);
+        i += 1;
+    }
+}
+
+/// X10: the level of what comes before the unit at `start`, which starts a run.
+#[inline]
+fn level_before(units: &[Kept], start: usize, para: u8) -> u8
+    requires { start ≤ length units.now }
+    ensures { result ≡ level_at para (cond (ltb 0 start) (get_elem? units.now (start - 1)) None) }
+{
+    if start > 0 { units[start - 1].level } else { para }
+}
+
+/// X10: the level of what comes after the units before `end`, where a run ends.
+#[inline]
+fn level_after(units: &[Kept], end: usize, para: u8) -> u8
+    requires { (0 < end) × (end ≤ length units.now) }
+    ensures {
+        result
+          ≡ level_at para (cond (specs.is_initiator (kind_at (get_elem? units.now (end - 1)))) None (get_elem? units.now end))
+    }
+{
+    if is_initiator(bidi_class(units[end - 1].c)) {
+        return para;
+    }
+    if end < units.len() { units[end].level } else { para }
+}
+
+/// X10: resolves the sequence that starts with a run, and writes the levels of its units.
+fn resolve_sequence(
+    levels: &mut Vec<u8>,
+    sequence: &mut Sequence,
+    units: &[Kept],
+    starts: &[usize],
+    next: &[usize],
+    first: usize,
+    para: u8,
+)
+    requires starts { starts.now ≡ starts_from 0 (specs.level_runs units.now) }
+    requires next { next.now ≡ next_from (specs.level_runs units.now) 0 (length (specs.level_runs units.now)) }
+    requires below { first < length (specs.level_runs units.now) }
+    requires same { length levels.old ≡ length units.now }
+    requires low { para ≤ 125 }
+    ensures bounded { specs.AtMost 126 levels.old → specs.AtMost 126 levels.new }
+    ensures done {
+        levels.new
+          ≡ specs.put (places_in units.now first)
+              (specs.resolve_sequence para (specs.level_runs units.now) first) levels.old
+    }
+{
+    sequence.types.clear();
+    sequence.text.clear();
+    sequence.places.clear();
+    let last = collect(sequence, units, starts, next, first);
+    let start = starts[first];
+    let level = units[start].level;
+    let sos = direction_of(higher(level, level_before(units, start, para)));
+    let eos = direction_of(higher(level, level_after(units, starts[last + 1], para)));
+    resolve_types(&mut sequence.types, &sequence.text, level, sos, eos);
+    write_levels(levels, &sequence.places, &sequence.types, level);
+}
+
+/// X10: the levels of the characters that X9 keeps.
+fn resolve_units(units: &[Kept], para: u8) -> Vec<u8>
+    requires { para ≤ 125 }
+    ensures done { result ≡ specs.resolve_units para units.now }
+    ensures bounded { specs.AtMost 126 result }
+{
+    let mut levels = Vec::with_capacity(units.len());
+    for unit in units {
+        levels.push(unit.level);
+    }
+    let starts = run_starts(units);
+    let next = next_runs(units, &starts);
+    let continued = continued_runs(&next);
+    let mut sequence = Sequence { types: Vec::new(), text: Vec::new(), places: Vec::new() };
+    let mut first = 0;
+    while first < next.len() {
+        if !continued[first] {
+            resolve_sequence(&mut levels, &mut sequence, units, &starts, &next, first, para);
+        }
+        first += 1;
+    }
+    levels
+}
+
+#[inline(always)]
+fn higher(a: u8, b: u8) -> u8
+    ensures { result ≡ specs.higher a b }
+{
+    if a < b { b } else { a }
+}
+
+/// The level of each character of a paragraph. `types` has the types after X5c.
+pub(crate) fn levels_of(text: &[char], types: &[BidiClass], para: u8, out: &mut Vec<u8>)
+    requires types { types.now ≡ specs.resolve_isolates (specs.types_of text.now) }
+    requires low { para ≤ 125 }
+    ensures done { out.new ≡ out.old ++ specs.levels_of para text.now }
+    ensures bounded { specs.AtMost 126 out.old → specs.AtMost 126 out.new }
+{
+    let units = explicit(text, types, para);
+    let levels = resolve_units(&units, para);
+    let mut previous = para;
+    let mut next = 0;
+    let mut i = 0;
+    while i < types.len() {
+        if !is_removed(types[i]) && next < levels.len() {
+            previous = levels[next];
+            next += 1;
+        }
+        out.push(previous);
+        i += 1;
+    }
+}

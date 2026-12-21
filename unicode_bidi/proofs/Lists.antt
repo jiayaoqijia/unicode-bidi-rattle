@@ -1,0 +1,98 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lists that a loop goes over by places.
+mod Lists where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  -- What is left after place `i`, once a value is written there.
+  pub done_with : (list : List A) (i : ℕ) (new : A) (rest : List A) {t : A}
+      → get_elem? list i ≡ Some t
+      → take (suc i) (set list i new) ++ rest ≡ take i list ++ new ∷ rest
+  done_with [] _ _ _ found = absurd (grind only found)
+  done_with (_ ∷ _) zero _ _ _ = refl
+  done_with (x ∷ list) (suc i) new rest found = ap (λ it. x ∷ it) (done_with list i new rest found)
+
+  pub done_as_is : (list : List A) (i : ℕ) (rest : List A) {t : A}
+      → get_elem? list i ≡ Some t
+      → take (suc i) list ++ rest ≡ take i list ++ t ∷ rest
+  done_as_is [] _ _ found = absurd (grind only found)
+  done_as_is (_ ∷ _) zero _ found = grind only found
+  done_as_is (x ∷ list) (suc i) rest found = ap (λ it. x ∷ it) (done_as_is list i rest found)
+
+  pub left_after : (list : List A) (i : ℕ) (new : A) → drop (suc i) (set list i new) ≡ drop (suc i) list
+  left_after [] _ _ = refl
+  left_after (_ ∷ _) zero _ = refl
+  left_after (_ ∷ list) (suc i) new = left_after list i new
+
+  pub all_done : (list : List A) (i : ℕ) (rest : List A) → length list ≤ i → take i list ++ rest ≡ list ++ rest
+  all_done list i rest long = ap (λ it. it ++ rest) (take_of_length-le list long)
+
+  pub nothing_left : (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
+  nothing_left list _ long = drop_of_length-le list long
+
+  -- One step of a rule that goes over types in place.
+  pub pass_on : (list after : List A) (i next : ℕ) (t new : A) (whole : List A) (f g : List A → List A)
+      → get_elem? list i ≡ Some t → next ≡ i + 1 → after ≡ set list i new
+      → whole ≡ take i list ++ f (drop i list)
+      → f (t ∷ drop (suc i) list) ≡ new ∷ g (drop (suc i) list)
+      → (next ≤ length after) × (whole ≡ take next after ++ g (drop next after))
+  pass_on list after i next t new whole f g found next_is after_is so_far step =
+      (
+        omega only (at_bound list i found, next_is, ap length after_is, length-set list i new),
+        so_far ∙ ap (λ it. take i list ++ f it) (drop_at list i found) ∙ ap (λ it. take i list ++ it) step
+        ∙ sym (done_with list i new (g (drop (suc i) list)) found)
+        ∙ ap (λ it. take (suc i) (set list i new) ++ g it) (sym (left_after list i new))
+        ∙ ap (λ it. take (suc i) it ++ g (drop (suc i) it)) (sym after_is)
+        ∙ ap (λ it. take it after ++ g (drop it after)) (let same : suc i ≡ next = omega only next_is in same)
+      )
+
+  -- The end of such a rule.
+  pub passed : (list : List A) (i len : ℕ) (whole : List A) (f : List A → List A)
+      → len ≤ i → len ≡ length list → whole ≡ take i list ++ f (drop i list) → f [] ≡ [] → list ≡ whole
+  passed list i len whole f long len_is so_far nothing =
+      let all : length list ≤ i = omega only (long, len_is) in
+      sym
+        (so_far ∙ ap (λ it. take i list ++ f it) (drop_of_length-le list all) ∙ ap (λ it. take i list ++ it) nothing
+        ∙ append-nil (take i list) ∙ take_of_length-le list all)
+
+-- ---- A list as a stack
+
+pub reverse_take : {A : Type 0} (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x
+    → reverse (take (suc i) list) ≡ x ∷ reverse (take i list)
+reverse_take [] _ found = absurd (grind only found)
+reverse_take (_ ∷ _) zero found = grind only found
+reverse_take (y ∷ list) (suc i) {x = x} found =
+    reverse-cons y (take (suc i) list) ∙ ap (λ it. it ++ [ y ]) (reverse_take list i found)
+    ∙ ap (λ it. x ∷ it) (sym (reverse-cons y (take i list)))
+
+pub reverse_push : {A : Type 0} (list : List A) (x : A) → reverse (list ++ [ x ]) ≡ x ∷ reverse list
+reverse_push [] _ = refl
+reverse_push (y ∷ list) x =
+    reverse-cons y (list ++ [ x ]) ∙ ap (λ it. it ++ [ y ]) (reverse_push list x) ∙ ap (λ it. x ∷ it) (sym (reverse-cons y list))
+
+-- What `pop` gives and leaves.
+pub popped : {A : Type 0} (list : List A) {x : A} → get_elem? list (length list - 1) ≡ Some x
+    → reverse list ≡ x ∷ reverse (take (length list - 1) list)
+popped [] found = absurd (grind only found)
+popped (y ∷ list) found =
+    let whole : take (suc (length (y ∷ list) - 1)) (y ∷ list) ≡ y ∷ list = take_of_length-le (y ∷ list) {i = suc (length (y ∷ list) - 1)} omega in
+    ap reverse (sym whole) ∙ reverse_take (y ∷ list) (length (y ∷ list) - 1) found
+
+pub empty : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+empty [] _ = refl
+empty (_ ∷ _) is = absurd (omega only is)

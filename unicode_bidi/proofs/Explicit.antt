@@ -1,0 +1,608 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- X1 to X9.
+from RattleGenerated.Prelude use ThisTarget
+mod Explicit {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.unicode_bidi.crate.proofs.Lists use popped, empty, reverse_push
+from Rattle.unicode_bidi.specs use Entry, Kept, Status
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use class-BidiClass as BidiClass
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev status : (stack : List Entry) → (overflow_isolates overflow_embeddings valid_isolates : ℕ) → Status
+status stack a b c =
+    record { stack = reverse stack; overflow_isolates = a; overflow_embeddings = b; valid_isolates = c }
+
+-- ---- The stack
+
+last_is : (list : List Entry) {x : Entry} → get_elem? list (length list - 1) ≡ Some x → specs.last_entry (reverse list) ≡ x
+last_is list found = ap specs.last_entry (popped list found)
+
+pub explicit-impl-Status-last-returns : needs.explicit-impl-Status-last-returns-goal
+explicit-impl-Status-last-returns known =
+    let stack = known.fields_of-self.stack in
+    let found : get_elem? stack (length stack - 1) ≡ Some known.element-value.value =
+      ap (λ it. get_elem? stack (it - 1)) (sym known.len-len.ensures.value)
+      ∙ grind only (known.deref.ensures.value, known.element-value.is) in
+    sym (ap (λ it. specs.last_entry it.stack) known.fields_of-self.is ∙ last_is stack found)
+
+pub explicit-impl-Status-is_valid-returns : needs.explicit-impl-Status-is_valid-returns-goal
+unfolding specs.is_valid
+explicit-impl-Status-is_valid-returns known =
+    let new = known.args.new in
+    let a = known.fields_of-self.overflow_isolates in
+    let b = known.fields_of-self.overflow_embeddings in
+    let is : known.after-if-new-le125.value ≡ leb new 125 && eqb a 0 && eqb b 0 =
+      elim known.after-if-new-le125.branch [
+        inl way ↦
+          let one : leb new 125 ≡ true = grind only way.if-new-le125.is in
+          let two : eqb a 0 ≡ true = grind only way.if-overflow_isolates-eq0.is in
+          let three : eqb b 0 ≡ true = grind only way.if-overflow_embeddings-eq0.is in
+          way.value-is ∙ sym (ap (λ it. it && eqb a 0 && eqb b 0) one ∙ ap (λ it. it && eqb b 0) two ∙ three)
+      | inr way ↦ grind_qf only (way.value-is, way.not-then-new-le125.branch)
+      ] in
+    is ∙ ap (λ it. leb new 125 && eqb it.overflow_isolates 0 && eqb it.overflow_embeddings 0) (sym known.fields_of-self.is)
+
+-- ---- X2 to X5c
+
+valid_low : (s : Status) (new : ℕ) → specs.is_valid s new ≡ true → new ≤ 125
+unfolding specs.is_valid
+valid_low s new is = split (leb new 125) (λ low. grind only low) (λ high. absurd (grind only (is, high)))
+
+pub explicit-impl-Status-embed-invariant_of : needs.explicit-impl-Status-embed-invariant_of-goal
+explicit-impl-Status-embed-invariant_of known =
+    record { valid = valid_low known.args.self.old known.next_level-level.result (sym known.is_valid.ensures.value ∙ known.if-is_valid.is) }
+
+pub explicit-impl-Status-isolate-invariant_of : needs.explicit-impl-Status-isolate-invariant_of-goal
+explicit-impl-Status-isolate-invariant_of known =
+    record { valid = valid_low known.args.self.old known.next_level-level.result (sym known.is_valid.ensures.value ∙ known.if-is_valid.is) }
+
+embedded : Status → BidiClass → ℕ → Bool → Bool → Status
+embedded s t level valid no_isolates =
+    cond valid (record s { stack = record { level = level; override = specs.override_by t; isolate = false } ∷ s.stack })
+      (cond no_isolates (record s { overflow_embeddings = s.overflow_embeddings + 1 }) s)
+
+isolated : Status → ℕ → Bool → Status
+isolated s level valid =
+    cond valid
+      (record s { stack = record { level = level; override = None; isolate = true } ∷ s.stack; valid_isolates = s.valid_isolates + 1 })
+      (record s { overflow_isolates = s.overflow_isolates + 1 })
+
+embed_is : (s : Status) (t : BidiClass) (level : ℕ) (valid no_isolates : Bool)
+    → level ≡ specs.next_level (specs.is_rightward t) (specs.last_entry s.stack).level → valid ≡ specs.is_valid s level
+    → no_isolates ≡ eqb s.overflow_isolates 0 → specs.embed s t ≡ embedded s t level valid no_isolates
+unfolding specs.embed embedded
+embed_is s t level valid no_isolates level_is valid_is none_is =
+    ap (λ it. embedded s t it (specs.is_valid s it) (eqb s.overflow_isolates 0)) (sym level_is)
+    ∙ ap (λ it. embedded s t level it (eqb s.overflow_isolates 0)) (sym valid_is) ∙ ap (embedded s t level valid) (sym none_is)
+
+isolate_is : (s : Status) (t : BidiClass) (level : ℕ) (valid : Bool)
+    → level ≡ specs.next_level (specs.is_rightward t) (specs.last_entry s.stack).level → valid ≡ specs.is_valid s level
+    → specs.isolate s t ≡ isolated s level valid
+unfolding specs.isolate isolated
+isolate_is s t level valid level_is valid_is =
+    ap (λ it. isolated s it (specs.is_valid s it)) (sym level_is) ∙ ap (isolated s level) (sym valid_is)
+
+pub explicit-impl-Status-embed-returns : needs.explicit-impl-Status-embed-returns-goal
+unfolding embedded
+explicit-impl-Status-embed-returns known =
+    let t = known.args.t in
+    let old = known.args.self.old in
+    let stack = known.fields_of-self.stack in
+    let a = known.fields_of-self.overflow_isolates in
+    let b = known.fields_of-self.overflow_embeddings in
+    let c = known.fields_of-self.valid_isolates in
+    let level = known.next_level-level.result in
+    let level_is : level ≡ specs.next_level (specs.is_rightward t) (specs.last_entry old.stack).level =
+      known.next_level-level.ensures.value ∙ ap (λ it. specs.next_level it known.fields_of-value.level) known.is_rightward.ensures.value
+      ∙ ap (λ it. specs.next_level (specs.is_rightward t) it.level) (sym known.fields_of-value.is ∙ known.last.ensures.value) in
+    let embeds : (none_open : Bool) → none_open ≡ eqb old.overflow_isolates 0
+        → specs.embed old t ≡ embedded old t level known.is_valid.result none_open =
+      λ none_open. embed_is old t level known.is_valid.result none_open level_is known.is_valid.ensures.value in
+    let oi : old.overflow_isolates ≡ a = ap (λ it. it.overflow_isolates) known.fields_of-self.is in
+    known.end-self
+    ∙ elim known.if-is_valid.branch [
+        inl way ↦
+          ap (λ it. status it a known.if-is_valid.self-overflow_embeddings c) (way.self-stack-is ∙ way.push.ensures.value)
+          ∙ ap (λ it. status (stack ++ [ record { level = level; override = way.override_by.result; isolate = false } ]) a it c) way.self-overflow_embeddings-is
+          ∙ ap (λ it. record { stack = it; overflow_isolates = a; overflow_embeddings = b; valid_isolates = c })
+              (reverse_push stack (record { level = level; override = way.override_by.result; isolate = false }))
+          ∙ ap (λ it. record { stack = record { level = level; override = it; isolate = false } ∷ reverse stack; overflow_isolates = a; overflow_embeddings = b; valid_isolates = c })
+              way.override_by.ensures.value
+          ∙ ap (λ it. embedded it t level true (eqb old.overflow_isolates 0)) (sym known.fields_of-self.is)
+          ∙ ap (λ it. embedded old t level it (eqb old.overflow_isolates 0)) (sym way.if-is_valid.is)
+          ∙ sym (embeds (eqb old.overflow_isolates 0) refl)
+      | inr way ↦
+          ap (λ it. status it a known.if-is_valid.self-overflow_embeddings c) way.self-stack-is
+          ∙ ap (λ it. status stack a it c) way.self-overflow_embeddings-is
+          ∙ elim way.if-overflow_isolates-eq0.branch [
+              inl none_open ↦
+                let no_isolates : true ≡ eqb old.overflow_isolates 0 = grind only (none_open.if-overflow_isolates-eq0.is, oi) in
+                ap (λ it. status stack a it c) none_open.self-overflow_embeddings-is
+                ∙ ap (λ it. embedded it t level false true) (sym known.fields_of-self.is)
+                ∙ ap (λ it. embedded old t level it true) (sym way.if-is_valid.is) ∙ sym (embeds true no_isolates)
+            | inr some_open ↦
+                let isolates : false ≡ eqb old.overflow_isolates 0 = grind only (some_open.if-overflow_isolates-eq0.is, oi) in
+                ap (λ it. status stack a it c) some_open.self-overflow_embeddings-is
+                ∙ ap (λ it. embedded it t level false false) (sym known.fields_of-self.is)
+                ∙ ap (λ it. embedded old t level it false) (sym way.if-is_valid.is) ∙ sym (embeds false isolates)
+            ]
+      ]
+
+pub explicit-impl-Status-isolate-returns : needs.explicit-impl-Status-isolate-returns-goal
+unfolding isolated
+explicit-impl-Status-isolate-returns known =
+    let t = known.args.t in
+    let old = known.args.self.old in
+    let stack = known.fields_of-self.stack in
+    let a = known.fields_of-self.overflow_isolates in
+    let b = known.fields_of-self.overflow_embeddings in
+    let c = known.fields_of-self.valid_isolates in
+    let level = known.next_level-level.result in
+    let level_is : level ≡ specs.next_level (specs.is_rightward t) (specs.last_entry old.stack).level =
+      known.next_level-level.ensures.value ∙ ap (λ it. specs.next_level it known.fields_of-value.level) known.is_rightward.ensures.value
+      ∙ ap (λ it. specs.next_level (specs.is_rightward t) it.level) (sym known.fields_of-value.is ∙ known.last.ensures.value) in
+    let isolates : specs.isolate old t ≡ isolated old level known.is_valid.result =
+      isolate_is old t level known.is_valid.result level_is known.is_valid.ensures.value in
+    known.end-self
+    ∙ elim known.if-is_valid.branch [
+        inl way ↦
+          ap (λ it. status it known.if-is_valid.self-overflow_isolates b known.if-is_valid.self-valid_isolates) (way.self-stack-is ∙ way.push.ensures.value)
+          ∙ ap (λ it. record { stack = it; overflow_isolates = known.if-is_valid.self-overflow_isolates; overflow_embeddings = b; valid_isolates = known.if-is_valid.self-valid_isolates })
+              (reverse_push stack (record { level = level; override = None; isolate = true }))
+          ∙ ap (λ it. record { stack = record { level = level; override = None; isolate = true } ∷ reverse stack; overflow_isolates = it; overflow_embeddings = b; valid_isolates = known.if-is_valid.self-valid_isolates })
+              way.self-overflow_isolates-is
+          ∙ ap (λ it. record { stack = record { level = level; override = None; isolate = true } ∷ reverse stack; overflow_isolates = a; overflow_embeddings = b; valid_isolates = it })
+              way.self-valid_isolates-is
+          ∙ ap (λ it. isolated it level true) (sym known.fields_of-self.is) ∙ ap (isolated old level) (sym way.if-is_valid.is) ∙ sym isolates
+      | inr way ↦
+          ap (λ it. status it known.if-is_valid.self-overflow_isolates b known.if-is_valid.self-valid_isolates) way.self-stack-is
+          ∙ ap (λ it. status stack it b known.if-is_valid.self-valid_isolates) way.self-overflow_isolates-is
+          ∙ ap (λ it. status stack (a + 1) b it) way.self-valid_isolates-is
+          ∙ ap (λ it. isolated it level false) (sym known.fields_of-self.is) ∙ ap (isolated old level) (sym way.if-is_valid.is) ∙ sym isolates
+      ]
+
+-- ---- X6a and X7
+
+isolate_ended : Status → Bool → Bool → Status
+isolate_ended s overflow no_valid =
+    cond overflow (record s { overflow_isolates = s.overflow_isolates - 1 }) (
+      cond no_valid s
+        (record s { stack = specs.close_isolate s.stack; overflow_embeddings = 0; valid_isolates = s.valid_isolates - 1 }))
+
+pub explicit-impl-Status-end_isolate-returns : needs.explicit-impl-Status-end_isolate-returns-goal
+unfolding specs.end_isolate isolate_ended
+explicit-impl-Status-end_isolate-returns known =
+    let stack = known.fields_of-self.stack in
+    let a = known.fields_of-self.overflow_isolates in
+    let b = known.fields_of-self.overflow_embeddings in
+    let c = known.fields_of-self.valid_isolates in
+    let now = known.if-overflow_isolates-gt0 in
+    known.end-self
+    ∙ elim now.branch [
+        inl way ↦
+          let over : true ≡ ltb 0 a = grind only way.if-overflow_isolates-gt0.is in
+          ap (λ it. status it now.self-overflow_isolates now.self-overflow_embeddings now.self-valid_isolates) way.self-stack-is
+          ∙ ap (λ it. status stack it now.self-overflow_embeddings now.self-valid_isolates) way.self-overflow_isolates-is
+          ∙ ap (λ it. status stack (a - 1) it now.self-valid_isolates) way.self-overflow_embeddings-is
+          ∙ ap (λ it. status stack (a - 1) b it) way.self-valid_isolates-is
+          ∙ ap (λ it. isolate_ended (status stack a b c) it (eqb c 0)) over
+      | inr way ↦
+          let not_over : false ≡ ltb 0 a = grind only way.if-overflow_isolates-gt0.is in
+          let then = way.if-valid_isolates-gt0 in
+          ap (λ it. status it now.self-overflow_isolates now.self-overflow_embeddings now.self-valid_isolates) way.self-stack-is
+          ∙ ap (λ it. status then.self-stack it now.self-overflow_embeddings now.self-valid_isolates) way.self-overflow_isolates-is
+          ∙ ap (λ it. status then.self-stack a it now.self-valid_isolates) way.self-overflow_embeddings-is
+          ∙ ap (λ it. status then.self-stack a then.self-overflow_embeddings it) way.self-valid_isolates-is
+          ∙ elim then.branch [
+              inl some_valid ↦
+                let valid : false ≡ eqb c 0 = grind only some_valid.if-valid_isolates-gt0.is in
+                ap (λ it. status it a then.self-overflow_embeddings then.self-valid_isolates) some_valid.self-stack-is
+                ∙ ap (λ it. record { stack = it; overflow_isolates = a; overflow_embeddings = then.self-overflow_embeddings; valid_isolates = then.self-valid_isolates })
+                    some_valid.close_isolate.ensures.value
+                ∙ ap (λ it. record { stack = specs.close_isolate (reverse stack); overflow_isolates = a; overflow_embeddings = it; valid_isolates = then.self-valid_isolates })
+                    some_valid.self-overflow_embeddings-is
+                ∙ ap (λ it. record { stack = specs.close_isolate (reverse stack); overflow_isolates = a; overflow_embeddings = 0; valid_isolates = it })
+                    some_valid.self-valid_isolates-is
+                ∙ ap (isolate_ended (status stack a b c) false) valid
+            | inr none_valid ↦
+                let not_valid : true ≡ eqb c 0 = grind only none_valid.if-valid_isolates-gt0.is in
+                ap (λ it. status it a then.self-overflow_embeddings then.self-valid_isolates) none_valid.self-stack-is
+                ∙ ap (λ it. status stack a it then.self-valid_isolates) none_valid.self-overflow_embeddings-is
+                ∙ ap (status stack a b) none_valid.self-valid_isolates-is
+                ∙ ap (isolate_ended (status stack a b c) false) not_valid
+            ]
+          ∙ ap (λ it. isolate_ended (status stack a b c) it (eqb c 0)) not_over
+      ]
+    ∙ ap specs.end_isolate (sym known.fields_of-self.is)
+
+closed_short : (list : List Entry) → length list < 2 → specs.close_embedding list ≡ list
+closed_short [] _ = refl
+closed_short (_ ∷ []) _ = refl
+closed_short (_ ∷ _ ∷ _) short = absurd (omega only short)
+
+closed_long : (x : Entry) (list : List Entry) → 1 ≤ length list → specs.close_embedding (x ∷ list) ≡ cond x.isolate (x ∷ list) list
+closed_long _ [] some_more = absurd (omega only some_more)
+closed_long _ (_ ∷ _) _ = refl
+
+embedding_ended : Status → Bool → Bool → Status
+embedding_ended s isolates embeddings =
+    cond isolates s (
+      cond embeddings (record s { overflow_embeddings = s.overflow_embeddings - 1 })
+        (record s { stack = specs.close_embedding s.stack }))
+
+pub explicit-impl-Status-end_embedding-returns-then-overflow_isolates-gt0 :
+    needs.explicit-impl-Status-end_embedding-returns-then-overflow_isolates-gt0-goal
+unfolding specs.end_embedding embedding_ended
+explicit-impl-Status-end_embedding-returns-then-overflow_isolates-gt0 known =
+    let old = known.args.self.old in
+    let over : true ≡ ltb 0 old.overflow_isolates =
+      grind only (known.if-overflow_isolates-gt0.is, ap (λ it. it.overflow_isolates) known.fields_of-self.is) in
+    known.end-self ∙ ap (λ it. embedding_ended old it (ltb 0 old.overflow_embeddings)) over
+
+pub explicit-impl-Status-end_embedding-returns : needs.explicit-impl-Status-end_embedding-returns-goal
+unfolding specs.end_embedding embedding_ended
+explicit-impl-Status-end_embedding-returns known =
+    let stack = known.fields_of-self.stack in
+    let a = known.fields_of-self.overflow_isolates in
+    let b = known.fields_of-self.overflow_embeddings in
+    let c = known.fields_of-self.valid_isolates in
+    let now = known.if-overflow_embeddings-gt0 in
+    let not_over : false ≡ ltb 0 a = grind only known.if-overflow_isolates-gt0.is in
+    known.end-self
+    ∙ elim now.branch [
+        inl way ↦
+          let some_over : true ≡ ltb 0 b = grind only way.if-overflow_embeddings-gt0.is in
+          ap (λ it. status it a now.self-overflow_embeddings c) way.self-stack-is
+          ∙ ap (λ it. status stack a it c) way.self-overflow_embeddings-is
+          ∙ ap (embedding_ended (status stack a b c) false) some_over
+      | inr way ↦
+          let none_over : false ≡ ltb 0 b = grind only way.if-overflow_embeddings-gt0.is in
+          let after = way.after-if-len-ge2.self-stack in
+          let closed : reverse after ≡ specs.close_embedding (reverse stack) =
+            elim way.after-if-len-ge2.branch [
+              inl pops ↦
+                let there = has_some stack (length stack - 1) (omega only (pops.if-len-ge2.is, way.len.ensures.value)) in
+                let last = popped stack there.1 in
+                let below = reverse (take (length stack - 1) stack) in
+                let x_is : there.0 ≡ pops.last.result =
+                  sym (ap specs.last_entry last) ∙ ap (λ it. specs.last_entry it.stack) (sym known.fields_of-self.is) ∙ sym pops.last.ensures.value in
+                let not_isolate : there.0.isolate ≡ false = ap (λ it. it.isolate) (x_is ∙ pops.fields_of-value.is) ∙ pops.if-not-isolate.is in
+                let some_more : 1 ≤ length below =
+                  omega only (
+                    length-reverse (take (length stack - 1) stack), length-take_of_le (length stack - 1) stack omega,
+                    pops.if-len-ge2.is, way.len.ensures.value) in
+                ap reverse (pops.self-stack-is ∙ pops.pop.ensures.rest)
+                ∙ sym (ap specs.close_embedding last ∙ closed_long there.0 below some_more ∙ ap (λ it. cond it (there.0 ∷ below) below) not_isolate)
+            | inr stays ↦
+                ap reverse stays.self-stack-is
+                ∙ elim stays.not-then-len-ge2.branch [
+                    inl short ↦
+                      sym (closed_short (reverse stack) (omega only (length-reverse stack, short.if-len-ge2.is, way.len.ensures.value)))
+                  | inr long ↦
+                      let there = has_some stack (length stack - 1) (omega only (long.if-len-ge2.is, way.len.ensures.value)) in
+                      let last = popped stack there.1 in
+                      let below = reverse (take (length stack - 1) stack) in
+                      let x_is : there.0 ≡ long.last.result =
+                        sym (ap specs.last_entry last) ∙ ap (λ it. specs.last_entry it.stack) (sym known.fields_of-self.is) ∙ sym long.last.ensures.value in
+                      let isolate : there.0.isolate ≡ true = ap (λ it. it.isolate) (x_is ∙ long.fields_of-value.is) ∙ long.if-not-isolate.is in
+                      let some_more : 1 ≤ length below =
+                        omega only (
+                          length-reverse (take (length stack - 1) stack), length-take_of_le (length stack - 1) stack omega,
+                          long.if-len-ge2.is, way.len.ensures.value) in
+                      last ∙ sym (ap specs.close_embedding last ∙ closed_long there.0 below some_more ∙ ap (λ it. cond it (there.0 ∷ below) below) isolate)
+                  ]
+            ] in
+          ap (λ it. status it a now.self-overflow_embeddings c) way.self-stack-is
+          ∙ ap (λ it. status after a it c) way.self-overflow_embeddings-is
+          ∙ ap (λ it. record { stack = it; overflow_isolates = a; overflow_embeddings = b; valid_isolates = c }) closed
+          ∙ ap (embedding_ended (status stack a b c) false) none_over
+      ]
+    ∙ ap (λ it. embedding_ended (status stack a b c) it (ltb 0 b)) not_over
+    ∙ ap specs.end_embedding (sym known.fields_of-self.is)
+
+closing : (entry : Entry) (stack : List Entry)
+    → specs.close_isolate (entry ∷ stack) ≡ cond entry.isolate stack (specs.close_isolate stack)
+unfolding specs.close_isolate
+closing _ _ = refl
+
+pub explicit-close_isolate-returns-then-isolate : needs.explicit-close_isolate-returns-then-isolate-goal
+explicit-close_isolate-returns-then-isolate known =
+    let old = known.loop-stack.stack in
+    let entry = known.in-Some.field-0 in
+    let rest = reverse (take (length old - 1) old) in
+    ap reverse (known.end-stack ∙ known.pop.ensures.rest)
+    ∙ sym
+        (known.loop-stack.invariant ∙ ap specs.close_isolate (popped old (sym known.pop.ensures.last ∙ known.in-Some.is))
+        ∙ closing entry rest
+        ∙ ap (λ it. cond it rest (specs.close_isolate rest)) (ap (λ it. it.isolate) known.fields_of-entry.is ∙ known.if-isolate.is))
+
+pub explicit-close_isolate-loop-stack-preserved : needs.explicit-close_isolate-loop-stack-preserved-goal
+explicit-close_isolate-loop-stack-preserved known =
+    let old = known.loop-stack.stack in
+    let entry = known.in-Some.field-0 in
+    let rest = reverse (take (length old - 1) old) in
+    known.loop-stack.invariant ∙ ap specs.close_isolate (popped old (sym known.pop.ensures.last ∙ known.in-Some.is))
+    ∙ closing entry rest
+    ∙ ap (λ it. cond it rest (specs.close_isolate rest)) (ap (λ it. it.isolate) known.fields_of-entry.is ∙ known.if-isolate.is)
+    ∙ ap (λ it. specs.close_isolate (reverse it)) (sym known.pop.ensures.rest)
+
+pub explicit-close_isolate-returns : needs.explicit-close_isolate-returns-goal
+unfolding specs.close_isolate
+explicit-close_isolate-returns known =
+    let old = known.loop-stack.stack in
+    let nothing = empty old (known.pop.ensures.some known.in-None.is) in
+    ap reverse (known.end-stack ∙ known.pop.ensures.rest ∙ ap (λ it. take (length it - 1) it) nothing)
+    ∙ sym (known.loop-stack.invariant ∙ ap (λ it. specs.close_isolate (reverse it)) nothing)
+
+pub explicit-impl-Status-step-returns : needs.explicit-impl-Status-step-returns-goal
+unfolding specs.step
+explicit-impl-Status-step-returns known = grind_qf only known.match-t.branch
+
+-- ---- The counters stay below the number of characters
+
+Grows : (before after : Status) → Type 0
+Grows before after =
+    (after.overflow_isolates ≤ suc before.overflow_isolates) × (after.overflow_embeddings ≤ suc before.overflow_embeddings)
+    × (after.valid_isolates ≤ suc before.valid_isolates)
+
+same_grows : (s : Status) → Grows s s
+unfolding Grows
+same_grows _ = (omega, omega, omega)
+
+embed_grows : (s : Status) (t : BidiClass) → Grows s (specs.embed s t)
+unfolding Grows specs.embed
+embed_grows s t =
+    let new = specs.next_level (specs.is_rightward t) (specs.last_entry s.stack).level in
+    let pushed = record s { stack = record { level = new; override = specs.override_by t; isolate = false } ∷ s.stack } in
+    let counted = record s { overflow_embeddings = s.overflow_embeddings + 1 } in
+    split (specs.is_valid s new)
+      (λ is. subst (λ it. Grows s (cond it pushed (cond (eqb s.overflow_isolates 0) counted s))) (sym is) (omega, omega, omega))
+      (λ isn't. subst (λ it. Grows s (cond it pushed (cond (eqb s.overflow_isolates 0) counted s))) (sym isn't)
+        (split (eqb s.overflow_isolates 0) (λ is. subst (λ it. Grows s (cond it counted s)) (sym is) (omega, omega, omega))
+          (λ is. subst (λ it. Grows s (cond it counted s)) (sym is) (omega, omega, omega))))
+
+isolate_grows : (s : Status) (t : BidiClass) → Grows s (specs.isolate s t)
+unfolding Grows specs.isolate
+isolate_grows s t =
+    let new = specs.next_level (specs.is_rightward t) (specs.last_entry s.stack).level in
+    let pushed =
+      record s { stack = record { level = new; override = None; isolate = true } ∷ s.stack; valid_isolates = s.valid_isolates + 1 } in
+    let counted = record s { overflow_isolates = s.overflow_isolates + 1 } in
+    split (specs.is_valid s new) (λ is. subst (λ it. Grows s (cond it pushed counted)) (sym is) (omega, omega, omega))
+      (λ is. subst (λ it. Grows s (cond it pushed counted)) (sym is) (omega, omega, omega))
+
+end_isolate_grows : (s : Status) → Grows s (specs.end_isolate s)
+unfolding Grows specs.end_isolate
+end_isolate_grows s =
+    let less = record s { overflow_isolates = s.overflow_isolates - 1 } in
+    let closed = record s { stack = specs.close_isolate s.stack; overflow_embeddings = 0; valid_isolates = s.valid_isolates - 1 } in
+    split (ltb 0 s.overflow_isolates)
+      (λ is. subst (λ it. Grows s (cond it less (cond (eqb s.valid_isolates 0) s closed))) (sym is) (omega, omega, omega))
+      (λ is. subst (λ it. Grows s (cond it less (cond (eqb s.valid_isolates 0) s closed))) (sym is)
+        (split (eqb s.valid_isolates 0) (λ is. subst (λ it. Grows s (cond it s closed)) (sym is) (omega, omega, omega))
+          (λ is. subst (λ it. Grows s (cond it s closed)) (sym is) (omega, omega, omega))))
+
+end_embedding_grows : (s : Status) → Grows s (specs.end_embedding s)
+unfolding Grows specs.end_embedding
+end_embedding_grows s =
+    let less = record s { overflow_embeddings = s.overflow_embeddings - 1 } in
+    let closed = record s { stack = specs.close_embedding s.stack } in
+    split (ltb 0 s.overflow_isolates)
+      (λ is. subst (λ it. Grows s (cond it s (cond (ltb 0 s.overflow_embeddings) less closed))) (sym is) (omega, omega, omega))
+      (λ is. subst (λ it. Grows s (cond it s (cond (ltb 0 s.overflow_embeddings) less closed))) (sym is)
+        (split (ltb 0 s.overflow_embeddings) (λ is. subst (λ it. Grows s (cond it less closed)) (sym is) (omega, omega, omega))
+          (λ is. subst (λ it. Grows s (cond it less closed)) (sym is) (omega, omega, omega))))
+
+step_grows : (s : Status) (t : BidiClass) → Grows s (specs.step s t)
+unfolding specs.step
+step_grows s types.AL = same_grows s
+step_grows s types.AN = same_grows s
+step_grows s types.B = same_grows s
+step_grows s types.BN = same_grows s
+step_grows s types.CS = same_grows s
+step_grows s types.EN = same_grows s
+step_grows s types.ES = same_grows s
+step_grows s types.ET = same_grows s
+step_grows s types.FSI = isolate_grows s types.FSI
+step_grows s types.L = same_grows s
+step_grows s types.LRE = embed_grows s types.LRE
+step_grows s types.LRI = isolate_grows s types.LRI
+step_grows s types.LRO = embed_grows s types.LRO
+step_grows s types.NSM = same_grows s
+step_grows s types.ON = same_grows s
+step_grows s types.PDF = end_embedding_grows s
+step_grows s types.PDI = end_isolate_grows s
+step_grows s types.R = same_grows s
+step_grows s types.RLE = embed_grows s types.RLE
+step_grows s types.RLI = isolate_grows s types.RLI
+step_grows s types.RLO = embed_grows s types.RLO
+step_grows s types.S = same_grows s
+step_grows s types.WS = same_grows s
+
+separator_stays : (t : BidiClass) → specs.is_separator t ≡ true → specs.is_removed t ≡ false
+unfolding specs.is_separator specs.is_removed
+separator_stays types.AL is = absurd (grind only is)
+separator_stays types.AN is = absurd (grind only is)
+separator_stays types.B _ = refl
+separator_stays types.BN is = absurd (grind only is)
+separator_stays types.CS is = absurd (grind only is)
+separator_stays types.EN is = absurd (grind only is)
+separator_stays types.ES is = absurd (grind only is)
+separator_stays types.ET is = absurd (grind only is)
+separator_stays types.FSI is = absurd (grind only is)
+separator_stays types.L is = absurd (grind only is)
+separator_stays types.LRE is = absurd (grind only is)
+separator_stays types.LRI is = absurd (grind only is)
+separator_stays types.LRO is = absurd (grind only is)
+separator_stays types.NSM is = absurd (grind only is)
+separator_stays types.ON is = absurd (grind only is)
+separator_stays types.PDF is = absurd (grind only is)
+separator_stays types.PDI is = absurd (grind only is)
+separator_stays types.R is = absurd (grind only is)
+separator_stays types.RLE is = absurd (grind only is)
+separator_stays types.RLI is = absurd (grind only is)
+separator_stays types.RLO is = absurd (grind only is)
+separator_stays types.S is = absurd (grind only is)
+separator_stays types.WS is = absurd (grind only is)
+
+-- ---- One character
+
+one_step : (para : ℕ) (s after : Status) (c : ℕ) (text : List ℕ) (t : BidiClass) (types : List BidiClass)
+    → specs.step s t ≡ after
+    → specs.explicit para s (c ∷ text) (t ∷ types)
+      ≡ cond (specs.is_removed t) (specs.explicit para after text types)
+          (specs.placed para s after c t ∷ specs.explicit para after text types)
+unfolding specs.explicit
+one_step para s after c text t types is =
+    ap (λ it. cond (specs.is_removed t) (specs.explicit para it text types) (specs.placed para s it c t ∷ specs.explicit para it text types)) is
+
+place_separator : (para : ℕ) (s after : Status) (c : ℕ) (t : BidiClass) → specs.is_separator t ≡ true
+    → specs.placed para s after c t ≡ record { char = c; level = para; type = t }
+unfolding specs.placed
+place_separator para s after c t is =
+    let entry = specs.last_entry (cond (specs.is_pdi t) after s).stack in
+    ap (λ it. cond it (record { char = c; level = para; type = t }) (record { char = c; level = entry.level; type = specs.overridden entry.override t })) is
+
+place_other : (para : ℕ) (s after : Status) (c : ℕ) (t : BidiClass) (entry : Entry) → specs.is_separator t ≡ false
+    → entry ≡ specs.last_entry (cond (specs.is_pdi t) after s).stack
+    → specs.placed para s after c t ≡ record { char = c; level = entry.level; type = specs.overridden entry.override t }
+unfolding specs.placed
+place_other para s after c t entry isn't entry_is =
+    let other = specs.last_entry (cond (specs.is_pdi t) after s).stack in
+    ap (λ it. cond it (record { char = c; level = para; type = t }) (record { char = c; level = other.level; type = specs.overridden other.override t })) isn't
+    ∙ ap (λ it. record { char = c; level = it.level; type = specs.overridden it.override t }) (sym entry_is)
+
+both_same : {A : Type 0} (b : Bool) (x : A) → cond b x x ≡ x
+both_same true _ = refl
+both_same false _ = refl
+
+pub explicit-explicit-loop-i-preserved : needs.explicit-explicit-loop-i-preserved-goal
+unfolding Grows
+explicit-explicit-loop-i-preserved known =
+    let para = known.args.level in
+    let text = known.args.text.now in
+    let types = known.args.types.now in
+    let i = known.loop-i.i in
+    let t = known.element-types.value in
+    let s = known.loop-i.status in
+    let entry = known.loop-i.entry in
+    let units = known.loop-i.units in
+    let now = known.if-is_formatting in
+    let below : i < length text = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let char = has_some text i below in
+    let c = char.0 in
+    let entry_is = known.loop-i.invariant.1 in
+    let after_is : now.status ≡ specs.step s t =
+      elim now.branch [
+        inl way ↦ way.status-is ∙ way.step.ensures.value
+      | inr way ↦ way.status-is ∙ sym (known.is_formatting.ensures.value way.if-is_formatting.is s)
+      ] in
+    let last : now.entry ≡ specs.last_entry now.status.stack =
+      elim now.branch [
+        inl way ↦ way.entry-is ∙ way.last-entry-then-is_formatting.ensures.value ∙ ap (λ it. specs.last_entry it.stack) (sym way.status-is)
+      | inr way ↦ way.entry-is ∙ entry_is ∙ ap (λ it. specs.last_entry it.stack) (sym way.status-is)
+      ] in
+    let grows : Grows s now.status = subst (Grows s) (sym after_is) (step_grows s t) in
+    let later = specs.explicit para now.status (drop (suc i) text) (drop (suc i) types) in
+    let place = specs.placed para s now.status c t in
+    let skipped : specs.is_removed t ≡ true → now.units ≡ units
+        → units ++ cond (specs.is_removed t) later (place ∷ later) ≡ now.units ++ later =
+      λ is units_is. ap (λ it. units ++ cond it later (place ∷ later)) is ∙ ap (λ it. it ++ later) (sym units_is) in
+    let pushed : (unit : Kept) → specs.is_removed t ≡ false → now.units ≡ units ++ [ unit ] → unit ≡ place
+        → units ++ cond (specs.is_removed t) later (place ∷ later) ≡ now.units ++ later =
+      λ unit isn't units_is unit_is.
+        ap (λ it. units ++ cond it later (place ∷ later)) isn't ∙ ap (λ it. units ++ it ∷ later) (sym unit_is)
+        ∙ sym (append_assoc units [ unit ] later) ∙ ap (λ it. it ++ later) (sym units_is) in
+    let step : units ++ cond (specs.is_removed t) later (place ∷ later) ≡ now.units ++ later =
+      elim now.branch [
+        inl way ↦
+          elim way.if-not-is_removed.branch [
+            inl stays ↦
+              let isn't = sym way.is_removed.ensures.value ∙ stays.if-not-is_removed.is in
+              let by = stays.if-is_pdi.by in
+              let by_is : by ≡ specs.last_entry (cond (specs.is_pdi t) now.status s).stack =
+                elim stays.if-is_pdi.branch [
+                  inl pdi ↦
+                    pdi.by-is ∙ sym way.entry-is ∙ last
+                    ∙ ap (λ it. specs.last_entry (cond it now.status s).stack) (sym (sym stays.is_pdi.ensures.value ∙ pdi.if-is_pdi.is))
+                | inr other ↦
+                    other.by-is ∙ entry_is
+                    ∙ ap (λ it. specs.last_entry (cond it now.status s).stack) (sym (sym stays.is_pdi.ensures.value ∙ other.if-is_pdi.is))
+                ] in
+              let c_is : stays.element-text.value ≡ c = grind only (stays.element-text.is, char.1) in
+              pushed (record { char = stays.element-text.value; level = stays.fields_of-by.level; type = stays.overridden.result })
+                isn't (way.units-is ∙ stays.units-is ∙ stays.push.ensures.value)
+                (ap (λ it. record { char = stays.element-text.value; level = stays.fields_of-by.level; type = it }) stays.overridden.ensures.value
+                ∙ ap (λ it. record { char = it; level = stays.fields_of-by.level; type = specs.overridden stays.fields_of-by.direction t }) c_is
+                ∙ ap (λ it. record { char = c; level = it.level; type = specs.overridden it.override t }) (sym stays.fields_of-by.is)
+                ∙ sym (place_other para s now.status c t by (known.is_formatting.ensures.separates way.if-is_formatting.is) by_is))
+          | inr gone ↦ skipped (sym way.is_removed.ensures.value ∙ gone.if-not-is_removed.is) (way.units-is ∙ gone.units-is)
+          ]
+      | inr way ↦
+          elim way.if-is_separator.branch [
+            inl ends_it ↦
+              let is = sym way.is_separator.ensures.value ∙ ends_it.if-is_separator.is in
+              let c_is : ends_it.element-text.value ≡ c = grind only (ends_it.element-text.is, char.1) in
+              pushed (record { char = ends_it.element-text.value; level = para; type = t }) (separator_stays t is)
+                (way.units-is ∙ ends_it.units-is ∙ ends_it.push-then-is_separator.ensures.value)
+                (ap (λ it. record { char = it; level = para; type = t }) c_is ∙ sym (place_separator para s now.status c t is))
+          | inr other ↦
+              let isn't_end = sym way.is_separator.ensures.value ∙ other.if-is_separator.is in
+              elim other.if-not-is_removed-else-is_separator.branch [
+                inl stays ↦
+                  let isn't = sym other.is_removed-else-is_separator.ensures.value ∙ stays.if-not-is_removed-else-is_separator.is in
+                  let c_is : stays.element-text.value ≡ c = grind only (stays.element-text.is, char.1) in
+                  let by_is : entry ≡ specs.last_entry (cond (specs.is_pdi t) now.status s).stack =
+                    entry_is ∙ ap (λ it. specs.last_entry it.stack) (sym (both_same (specs.is_pdi t) s))
+                    ∙ ap (λ it. specs.last_entry (cond (specs.is_pdi t) it s).stack) (sym way.status-is) in
+                  pushed (record { char = stays.element-text.value; level = way.fields_of-entry.level; type = stays.overridden-then-not-is_removed.result })
+                    isn't (way.units-is ∙ other.units-is ∙ stays.units-is ∙ stays.push-then-not-is_removed.ensures.value)
+                    (ap (λ it. record { char = stays.element-text.value; level = way.fields_of-entry.level; type = it }) stays.overridden-then-not-is_removed.ensures.value
+                    ∙ ap (λ it. record { char = it; level = way.fields_of-entry.level; type = specs.overridden way.fields_of-entry.direction t }) c_is
+                    ∙ ap (λ it. record { char = c; level = it.level; type = specs.overridden it.override t }) (sym way.fields_of-entry.is)
+                    ∙ sym (place_other para s now.status c t entry isn't_end by_is))
+              | inr gone ↦
+                  skipped (sym other.is_removed-else-is_separator.ensures.value ∙ gone.if-not-is_removed-else-is_separator.is)
+                    (way.units-is ∙ other.units-is ∙ gone.units-is)
+              ]
+          ]
+      ] in
+    (
+      omega only (below, known.i.is), last, omega only (grows.0, known.loop-i.invariant.2, known.i.is),
+      omega only (grows.1, known.loop-i.invariant.3, known.i.is), omega only (grows.2, known.loop-i.invariant.4, known.i.is),
+      known.loop-i.invariant.5
+      ∙ ap (λ it. units ++ specs.explicit para s it (drop i types)) (drop_at text i char.1)
+      ∙ ap (λ it. units ++ specs.explicit para s (c ∷ drop (suc i) text) it) (drop_at types i known.element-types.is)
+      ∙ ap (λ it. units ++ it) (one_step para s now.status c (drop (suc i) text) t (drop (suc i) types) (sym after_is))
+      ∙ step
+      ∙ ap (λ it. now.units ++ specs.explicit para now.status (drop it text) (drop it types)) (let next : suc i ≡ known.i.result = omega only known.i.is in next)
+    )
+
+pub explicit-explicit-returns : needs.explicit-explicit-returns-goal
+unfolding specs.explicit
+explicit-explicit-returns known =
+    let i = known.loop-i.i in
+    let done = drop_of_length-le known.args.text.now {i = i} (omega only (known.loop-i-test.is, known.len-2.ensures.value)) in
+    sym
+      (known.loop-i.invariant.5
+      ∙ ap (λ it. known.loop-i.units ++ specs.explicit known.args.level known.loop-i.status it (drop i known.args.types.now)) done
+      ∙ append-nil known.loop-i.units)

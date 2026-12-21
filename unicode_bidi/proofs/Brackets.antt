@@ -1,0 +1,455 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- BD16, and N0 for one pair.
+from RattleGenerated.Prelude use ThisTarget
+mod Brackets {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.unicode_bidi.crate.proofs.Lists use reverse_push, reverse_take
+from Rattle.unicode_bidi.specs.Laws use AllFrom, PairsBelow, Sorted, StackBelow
+from Rattle.unicode_bidi.specs.Tables use split
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Sorted pairs
+
+abbrev Pairs : Type 0
+Pairs = List (ℕ × ℕ)
+
+weaker : (low high : ℕ) (list : Pairs) → low ≤ high → AllFrom high list → AllFrom low list
+weaker _ _ [] _ _ = tt
+weaker low high (_ ∷ rest) less all = (omega only (less, all.0), weaker low high rest less all.1)
+
+from_at : (least : ℕ) (list : Pairs) (i : ℕ) {x : ℕ × ℕ} → AllFrom least list → get_elem? list i ≡ Some x → least ≤ x.0
+from_at _ [] _ _ found = absurd (grind only found)
+from_at least (y ∷ _) zero {x = x} all found =
+    let same : y ≡ x = grind only found in subst (λ it. least ≤ it.0) same all.0
+from_at least (_ ∷ rest) (suc i) all found = from_at least rest i all.1 found
+
+sorted_first : (pair : ℕ × ℕ) (list : Pairs) → AllFrom (suc pair.0) list → specs.sorted_in pair list ≡ pair ∷ list
+unfolding specs.sorted_in
+sorted_first _ [] _ = refl
+sorted_first pair (other ∷ rest) all =
+    let before : ltb pair.0 other.0 ≡ true = grind only all.0 in
+    ap (λ it. cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest)) before
+
+pub inserted : (pair : ℕ × ℕ) (list : Pairs) (i : ℕ) → Sorted list → AllFrom (suc pair.0) (drop i list)
+    → ((j : ℕ) (x : ℕ × ℕ) → i ≡ suc j → get_elem? list j ≡ Some x → x.0 ≤ pair.0) → i ≤ length list
+    → take i list ++ pair ∷ drop i list ≡ specs.sorted_in pair list
+unfolding specs.sorted_in
+inserted pair list zero _ after _ _ = sym (sorted_first pair list after)
+inserted _ [] (suc _) _ _ _ short = absurd (omega only short)
+inserted pair (first ∷ rest) (suc i) sorted after before short =
+    let less : first.0 ≤ pair.0 = first_less i before short in
+    let isn't : ltb pair.0 first.0 ≡ false = grind only less in
+    ap (λ it. first ∷ it)
+      (inserted pair rest i sorted.1 after (λ j x is found. before (suc j) x (ap suc is) found) (omega only short))
+    ∙ sym (ap (λ it. cond it (pair ∷ first ∷ rest) (first ∷ specs.sorted_in pair rest)) isn't)
+  where
+    first_less : (i : ℕ) → ((j : ℕ) (x : ℕ × ℕ) → suc i ≡ suc j → get_elem? (first ∷ rest) j ≡ Some x → x.0 ≤ pair.0)
+        → suc i ≤ length (first ∷ rest) → first.0 ≤ pair.0
+    first_less zero before _ = before 0 first refl refl
+    first_less (suc k) before short =
+        let last = has_some rest k (omega only short) in
+        omega only (from_at first.0 rest k sorted.0 last.1, before (suc k) last.0 refl last.1)
+
+in_from : (least : ℕ) (pair : ℕ × ℕ) (list : Pairs) → least ≤ pair.0 → AllFrom least list
+    → AllFrom least (specs.sorted_in pair list)
+unfolding specs.sorted_in
+in_from _ _ [] less _ = (less, tt)
+in_from least pair (other ∷ rest) less all =
+    split (ltb pair.0 other.0)
+      (λ is. subst (λ it. AllFrom least (cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest))) (sym is) (less, all))
+      (λ is. subst (λ it. AllFrom least (cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest))) (sym is)
+        (all.0, in_from least pair rest less all.1))
+
+pub still_sorted : (pair : ℕ × ℕ) (list : Pairs) → Sorted list → Sorted (specs.sorted_in pair list)
+unfolding specs.sorted_in
+still_sorted _ [] _ = (tt, tt)
+still_sorted pair (other ∷ rest) sorted =
+    split (ltb pair.0 other.0)
+      (λ is.
+        let less : pair.0 ≤ other.0 = grind only is in
+        subst (λ it. Sorted (cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest))) (sym is)
+          ((less, weaker pair.0 other.0 rest less sorted.0), sorted))
+      (λ is.
+        let less : other.0 ≤ pair.0 = grind only is in
+        subst (λ it. Sorted (cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest))) (sym is)
+          (in_from other.0 pair rest less sorted.0, still_sorted pair rest sorted.1))
+
+pub more_pairs : (n m : ℕ) (list : Pairs) → n ≤ m → PairsBelow n list → PairsBelow m list
+more_pairs _ _ [] _ _ = tt
+more_pairs n m (_ ∷ rest) less all = (all.0, omega only (less, all.1), more_pairs n m rest less all.2)
+
+pub in_below : (n : ℕ) (pair : ℕ × ℕ) (list : Pairs) → pair.0 < pair.1 → pair.1 < n → PairsBelow n list
+    → PairsBelow n (specs.sorted_in pair list)
+unfolding specs.sorted_in
+in_below _ _ [] order below _ = (order, below, tt)
+in_below n pair (other ∷ rest) order below all =
+    split (ltb pair.0 other.0)
+      (λ is. subst (λ it. PairsBelow n (cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest))) (sym is)
+        (order, below, all))
+      (λ is. subst (λ it. PairsBelow n (cond it (pair ∷ other ∷ rest) (other ∷ specs.sorted_in pair rest))) (sym is)
+        (all.0, all.1, in_below n pair rest order below all.2))
+
+-- ---- The stack
+
+pub more_stack : (n m : ℕ) (list : Pairs) → n ≤ m → StackBelow n list → StackBelow m list
+more_stack _ _ [] _ _ = tt
+more_stack n m (_ ∷ rest) less all = (omega only (less, all.0), more_stack n m rest less all.1)
+
+pub unwound : (n pair : ℕ) (stack : Pairs) (opened : ℕ × Pairs) → StackBelow n stack
+    → specs.unwind pair stack ≡ some opened → (opened.0 < n) × StackBelow n opened.1
+unfolding specs.unwind
+unwound _ _ [] _ _ is = absurd (grind only is)
+unwound n pair (bracket ∷ stack) opened all is =
+    split (eqb bracket.0 pair)
+      (λ hit.
+        let same : (bracket.1, stack) ≡ opened =
+          grind only (sym (ap (λ it. cond it (some (bracket.1, stack)) (specs.unwind pair stack)) hit) ∙ is) in
+        subst (λ it. (it.0 < n) × StackBelow n it.1) same all)
+      (λ miss.
+        unwound n pair stack opened all.1
+          (sym (ap (λ it. cond it (some (bracket.1, stack)) (specs.unwind pair stack)) miss) ∙ is))
+
+-- ---- One character of BD16
+
+mod _ (place : ℕ) (stack found : Pairs) (t : types.class-BidiClass) (c : ℕ) (kinds : List types.class-BidiClass) (text : List ℕ) where
+  abbrev here : Pairs
+  here = specs.bracket_pairs place stack found (t ∷ kinds) (c ∷ text)
+
+  pub no_bracket : specs.current_bracket t c ≡ none → here ≡ specs.bracket_pairs (suc place) stack found kinds text
+  unfolding specs.bracket_pairs
+  no_bracket is = rw is refl
+
+  pub opens : (bracket : ℕ × Bool) → specs.current_bracket t c ≡ some bracket → bracket.1 ≡ true
+      → here ≡ cond (ltb (length stack) 63) (specs.bracket_pairs (suc place) ((bracket.0, place) ∷ stack) found kinds text) []
+  unfolding specs.bracket_pairs
+  opens bracket is opening = rw (is, opening) refl
+
+  pub closes : (bracket : ℕ × Bool) (opened : ℕ × Pairs) → specs.current_bracket t c ≡ some bracket → bracket.1 ≡ false
+      → specs.unwind bracket.0 stack ≡ some opened
+      → here ≡ specs.bracket_pairs (suc place) opened.1 (specs.sorted_in (opened.0, place) found) kinds text
+  unfolding specs.bracket_pairs
+  closes bracket opened is closing unwinds = rw (is, closing, unwinds) refl
+
+  pub closes_nothing : (bracket : ℕ × Bool) → specs.current_bracket t c ≡ some bracket → bracket.1 ≡ false
+      → specs.unwind bracket.0 stack ≡ none → here ≡ specs.bracket_pairs (suc place) stack found kinds text
+  unfolding specs.bracket_pairs
+  closes_nothing bracket is closing unwinds = rw (is, closing, unwinds) refl
+
+current : (t : types.class-BidiClass) (c : ℕ) → specs.is_on t ≡ true → specs.current_bracket t c ≡ specs.bracket_of c
+unfolding specs.current_bracket
+current t c is = ap (λ it. cond it (specs.bracket_of c) none) is
+
+not_current : (t : types.class-BidiClass) (c : ℕ) → specs.is_on t ≡ false → specs.current_bracket t c ≡ none
+unfolding specs.current_bracket
+not_current t c is = ap (λ it. cond it (specs.bracket_of c) none) is
+
+abbrev Unwinds : Option (ℕ × Pairs) → (result : Option ℕ) → (before after : Pairs) → Type 0
+Unwinds found result before after =
+    elim found [
+      some opened ↦ (result ≡ Some opened.0) × (reverse after ≡ opened.1)
+    | none ↦ (result ≡ None) × (after ≡ before)
+    ]
+
+unwinds_some : (found : Option (ℕ × Pairs)) (result : Option ℕ) (before after : Pairs) {place : ℕ}
+    → Unwinds found result before after → result ≡ Some place → found ≡ some (place, reverse after)
+unwinds_some none _ _ _ is hit = absurd (grind only (is.0, hit))
+unwinds_some (some opened) _ _ after {place = place} is hit =
+    let same : opened.0 ≡ place = grind only (is.0, hit) in
+    ap (λ it. some (it, opened.1)) same ∙ ap (λ it. some (place, it)) (sym is.1)
+
+unwinds_none : (found : Option (ℕ × Pairs)) (result : Option ℕ) (before after : Pairs)
+    → Unwinds found result before after → result ≡ None → (found ≡ none) × (after ≡ before)
+unwinds_none none _ _ _ is _ = (refl, is.1)
+unwinds_none (some _) _ _ _ is miss = absurd (grind only (is.0, miss))
+
+abbrev Fine : ℕ → (stack found : Pairs) → Type 0
+Fine place stack found = StackBelow place stack × Sorted found × PairsBelow place found
+
+grown : (place : ℕ) (stack found : Pairs) → Fine place stack found → Fine (suc place) stack found
+grown place stack found fine =
+    (more_stack place (suc place) stack omega fine.0, fine.1, more_pairs place (suc place) found omega fine.2)
+
+unchanged : (place : ℕ) (stack stack' found found' : Pairs) → stack' ≡ stack → found' ≡ found
+    → Fine place (reverse stack) found → Fine (suc place) (reverse stack') found'
+unchanged place stack stack' found found' same_stack same_found fine =
+    subst (λ it. Fine (suc place) (reverse it) found') (sym same_stack)
+      (subst (Fine (suc place) (reverse stack)) (sym same_found) (grown place (reverse stack) found fine))
+
+still : (place : ℕ) (stack stack' found found' : Pairs) (kinds : List types.class-BidiClass) (text : List ℕ)
+    → stack' ≡ stack → found' ≡ found
+    → specs.bracket_pairs place (reverse stack) found kinds text ≡ specs.bracket_pairs place (reverse stack') found' kinds text
+still place stack stack' found found' kinds text same_stack same_found =
+    ap (λ it. specs.bracket_pairs place (reverse it) found kinds text) (sym same_stack)
+    ∙ ap (λ it. specs.bracket_pairs place (reverse stack') it kinds text) (sym same_found)
+
+pub neutral-add_bracket-returns-then-not-is_on : needs.neutral-add_bracket-returns-then-not-is_on-goal
+neutral-add_bracket-returns-then-not-is_on known kinds text =
+    let args = known.args in
+    no_bracket args.place (reverse args.stack.old) args.found.old args.t args.c kinds text
+      (not_current args.t args.c (sym known.is_on.ensures.value ∙ known.if-not-is_on.is))
+    ∙ still (suc args.place) args.stack.old args.stack.new args.found.old args.found.new kinds text known.end-stack
+        known.end-found
+
+pub neutral-add_bracket-returns-then-not-is_on-clause-keeps : needs.neutral-add_bracket-returns-then-not-is_on-clause-keeps-goal
+neutral-add_bracket-returns-then-not-is_on-clause-keeps known _ =
+    let args = known.args in
+    unchanged args.place args.stack.old args.stack.new args.found.old args.found.new known.end-stack known.end-found
+      known.requires
+
+pub neutral-add_bracket-returns-then-len-ge63 : needs.neutral-add_bracket-returns-then-len-ge63-goal
+neutral-add_bracket-returns-then-len-ge63 known kinds text =
+    let args = known.args in
+    let is = current args.t args.c (sym known.is_on.ensures.value ∙ known.if-not-is_on.is) ∙ sym known.bracket.ensures.value ∙ known.in-Some.is in
+    let full : ltb (length (reverse args.stack.old)) 63 ≡ false =
+      grind only (length-reverse args.stack.old, known.len.ensures.value, known.if-len-ge63.is) in
+    opens args.place (reverse args.stack.old) args.found.old args.t args.c kinds text known.in-Some.field-0 is known.if-opens.is
+    ∙ ap (λ it. cond it (specs.bracket_pairs (suc args.place) ((known.in-Some.field-0.0, args.place) ∷ reverse args.stack.old) args.found.old kinds text) []) full
+
+pub neutral-add_bracket-returns-then-opens : needs.neutral-add_bracket-returns-then-opens-goal
+neutral-add_bracket-returns-then-opens known kinds text =
+    let args = known.args in
+    let is = current args.t args.c (sym known.is_on.ensures.value ∙ known.if-not-is_on.is) ∙ sym known.bracket.ensures.value ∙ known.in-Some.is in
+    let room : ltb (length (reverse args.stack.old)) 63 ≡ true =
+      grind only (length-reverse args.stack.old, known.len.ensures.value, known.if-len-ge63.is) in
+    let pushed = ap reverse known.push.ensures.value ∙ reverse_push args.stack.old (known.in-Some.field-0.0, args.place) in
+    opens args.place (reverse args.stack.old) args.found.old args.t args.c kinds text known.in-Some.field-0 is known.if-opens.is
+    ∙ ap (λ it. cond it (specs.bracket_pairs (suc args.place) ((known.in-Some.field-0.0, args.place) ∷ reverse args.stack.old) args.found.old kinds text) []) room
+    ∙ ap (λ it. specs.bracket_pairs (suc args.place) it args.found.old kinds text) (sym pushed)
+    ∙ ap (λ it. specs.bracket_pairs (suc args.place) (reverse args.stack.new) it kinds text) (sym known.end-found)
+
+pub neutral-add_bracket-returns-then-opens-clause-keeps : needs.neutral-add_bracket-returns-then-opens-clause-keeps-goal
+neutral-add_bracket-returns-then-opens-clause-keeps known _ =
+    let args = known.args in
+    let pushed = ap reverse known.push.ensures.value ∙ reverse_push args.stack.old (known.in-Some.field-0.0, args.place) in
+    let before = grown args.place (reverse args.stack.old) args.found.old known.requires in
+    subst (λ it. Fine (suc args.place) it args.found.new) (sym pushed)
+      (subst (Fine (suc args.place) ((known.in-Some.field-0.0, args.place) ∷ reverse args.stack.old)) (sym known.end-found)
+        ((omega, before.0), before.1, before.2))
+
+pub neutral-add_bracket-returns : needs.neutral-add_bracket-returns-goal
+neutral-add_bracket-returns known kinds text =
+    let args = known.args in
+    let on = current args.t args.c (sym known.is_on.ensures.value ∙ known.if-not-is_on.is) in
+    let rest = specs.bracket_pairs (suc args.place) in
+    elim known.match-bracket.branch [
+      inl way ↦
+        no_bracket args.place (reverse args.stack.old) args.found.old args.t args.c kinds text
+          (on ∙ sym known.bracket.ensures.value ∙ way.in-None.is)
+        ∙ still (suc args.place) args.stack.old args.stack.new args.found.old args.found.new kinds text way.end-stack way.end-found
+    | inr way ↦
+        let is = on ∙ sym known.bracket.ensures.value ∙ way.in-Some.is in
+        let bracket = way.in-Some.field-0 in
+        elim way.match-unwind.branch [
+          inl nothing ↦
+            let left =
+              unwinds_none (specs.unwind bracket.0 (reverse args.stack.old)) way.unwind.result args.stack.old args.stack.new
+                way.unwind.ensures.found nothing.in-None-unwind.is in
+            closes_nothing args.place (reverse args.stack.old) args.found.old args.t args.c kinds text bracket is way.if-opens.is left.0
+            ∙ still (suc args.place) args.stack.old args.stack.new args.found.old args.found.new kinds text left.1 nothing.end-found
+        | inr hit ↦
+            let opened =
+              unwinds_some (specs.unwind bracket.0 (reverse args.stack.old)) way.unwind.result args.stack.old args.stack.new
+                way.unwind.ensures.found hit.in-Some-unwind.is in
+            closes args.place (reverse args.stack.old) args.found.old args.t args.c kinds text bracket
+              (hit.in-Some-unwind.field-0, reverse args.stack.new) is way.if-opens.is opened
+            ∙ ap (λ it. rest (reverse args.stack.new) it kinds text) (sym hit.insert.ensures.value)
+        ]
+    ]
+
+pub neutral-add_bracket-returns-clause-keeps : needs.neutral-add_bracket-returns-clause-keeps-goal
+neutral-add_bracket-returns-clause-keeps known _ =
+    let args = known.args in
+    elim known.match-bracket.branch [
+      inl way ↦
+        unchanged args.place args.stack.old args.stack.new args.found.old args.found.new way.end-stack way.end-found
+          known.requires
+    | inr way ↦
+        let bracket = way.in-Some.field-0 in
+        elim way.match-unwind.branch [
+          inl nothing ↦
+            let left =
+              unwinds_none (specs.unwind bracket.0 (reverse args.stack.old)) way.unwind.result args.stack.old args.stack.new
+                way.unwind.ensures.found nothing.in-None-unwind.is in
+            unchanged args.place args.stack.old args.stack.new args.found.old args.found.new left.1 nothing.end-found known.requires
+        | inr hit ↦
+            let opened =
+              unwinds_some (specs.unwind bracket.0 (reverse args.stack.old)) way.unwind.result args.stack.old args.stack.new
+                way.unwind.ensures.found hit.in-Some-unwind.is in
+            let fine = unwound args.place bracket.0 (reverse args.stack.old) (hit.in-Some-unwind.field-0, reverse args.stack.new) known.requires.0 opened in
+            let before = more_pairs args.place (suc args.place) args.found.old omega known.requires.2 in
+            (
+              more_stack args.place (suc args.place) (reverse args.stack.new) omega fine.1,
+              subst Sorted (sym hit.insert.ensures.value)
+                (still_sorted (hit.in-Some-unwind.field-0, args.place) args.found.old known.requires.1),
+              subst (PairsBelow (suc args.place)) (sym hit.insert.ensures.value)
+                (in_below (suc args.place) (hit.in-Some-unwind.field-0, args.place) args.found.old fine.0 omega before)
+            )
+        ]
+    ]
+
+mod _ (kinds : List types.class-BidiClass) (text : List ℕ) (stack found stack' found' : Pairs) (i : ℕ)
+    (t : types.class-BidiClass) (c : ℕ) (result : Bool)
+    (kind : get_elem? kinds i ≡ Some t) (char : get_elem? text i ≡ Some c)
+    (step : (kinds : List types.class-BidiClass) (text : List ℕ)
+      → specs.bracket_pairs i stack found (t ∷ kinds) (c ∷ text)
+        ≡ cond result (specs.bracket_pairs (suc i) stack' found' kinds text) []) where
+  pub one_step : specs.bracket_pairs i stack found (drop i kinds) (drop i text)
+      ≡ cond result (specs.bracket_pairs (suc i) stack' found' (drop (suc i) kinds) (drop (suc i) text)) []
+  one_step =
+      ap (λ it. specs.bracket_pairs i stack found it (drop i text)) (drop_at kinds i kind)
+      ∙ ap (specs.bracket_pairs i stack found (t ∷ drop (suc i) kinds)) (drop_at text i char)
+      ∙ step (drop (suc i) kinds) (drop (suc i) text)
+
+pub neutral-bracket_pairs-returns-then-not-add_bracket : needs.neutral-bracket_pairs-returns-then-not-add_bracket-goal
+neutral-bracket_pairs-returns-then-not-add_bracket known =
+    let args = known.args in
+    known.new.ensures.value
+    ∙ sym (known.loop-i.invariant.4
+      ∙ one_step args.types.now args.text.now (reverse known.loop-i.stack) known.loop-i.found
+          (reverse known.borrow-add_bracket.new) known.borrow-add_bracket-2.new known.loop-i.i known.element-types.value
+          known.element-text.value known.add_bracket.result known.element-types.is known.element-text.is
+          known.add_bracket.ensures.value
+      ∙ ap (λ it. cond it (specs.bracket_pairs (suc known.loop-i.i) (reverse known.borrow-add_bracket.new) known.borrow-add_bracket-2.new (drop (suc known.loop-i.i) args.types.now) (drop (suc known.loop-i.i) args.text.now)) []) known.if-not-add_bracket.is)
+
+pub neutral-bracket_pairs-loop-i-preserved : needs.neutral-bracket_pairs-loop-i-preserved-goal
+neutral-bracket_pairs-loop-i-preserved known =
+    let args = known.args in
+    let i = known.loop-i.i in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let stack = reverse known.borrow-add_bracket.new in
+    let found = known.borrow-add_bracket-2.new in
+    let fine = known.add_bracket.ensures.keeps known.if-not-add_bracket.is in
+    let whole =
+      known.loop-i.invariant.4
+      ∙ one_step args.types.now args.text.now (reverse known.loop-i.stack) known.loop-i.found stack found i
+          known.element-types.value known.element-text.value known.add_bracket.result known.element-types.is known.element-text.is
+          known.add_bracket.ensures.value
+      ∙ ap (λ it. cond it (specs.bracket_pairs (suc i) stack found (drop (suc i) args.types.now) (drop (suc i) args.text.now)) []) known.if-not-add_bracket.is in
+    (
+      omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value), subst (λ it. StackBelow it stack) next fine.0, fine.1,
+      subst (λ it. PairsBelow it found) next fine.2,
+      whole ∙ ap (λ it. specs.bracket_pairs it stack found (drop it args.types.now) (drop it args.text.now)) next
+    )
+
+pub neutral-bracket_pairs-returns : needs.neutral-bracket_pairs-returns-goal
+unfolding specs.bracket_pairs
+neutral-bracket_pairs-returns known =
+    let args = known.args in
+    let i = known.loop-i.i in
+    let done : length args.types.now ≤ i = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    sym
+      (known.loop-i.invariant.4
+      ∙ ap (λ it. specs.bracket_pairs i (reverse known.loop-i.stack) known.loop-i.found it (drop i args.text.now))
+          (drop_of_length-le args.types.now done))
+
+-- ---- unwind
+
+pub neutral-unwind-loop-i-init : needs.neutral-unwind-loop-i-init-goal
+neutral-unwind-loop-i-init known =
+    let list = known.args.stack.old in
+    let size = known.len-i.ensures.value in
+    (
+      omega only size, refl,
+      ap (λ it. specs.unwind known.args.pair (reverse it)) (sym (take_of_length-le list (omega only size)))
+    )
+
+unwind_step : (pair : ℕ) (list : Pairs) (i next : ℕ) {x : ℕ × ℕ} → 0 < i → next ≡ i - 1 → get_elem? list next ≡ Some x
+    → specs.unwind pair (reverse (take i list))
+      ≡ cond (eqb x.0 pair) (some (x.1, reverse (take next list))) (specs.unwind pair (reverse (take next list)))
+unfolding specs.unwind
+unwind_step pair list i next some_left next_is found =
+    ap (λ it. specs.unwind pair (reverse (take it list))) {x = i} {y = suc next} (omega only (some_left, next_is))
+    ∙ ap (specs.unwind pair) (reverse_take list next found)
+
+pub neutral-unwind-returns-then-pair-pair-clause-found : needs.neutral-unwind-returns-then-pair-pair-clause-found-goal
+neutral-unwind-returns-then-pair-pair-clause-found known =
+    let list = known.args.stack.old in
+    let pair = known.args.pair in
+    let next = known.i.result in
+    let found : get_elem? list next ≡ Some (known.fields_of-value.pair, known.fields_of-value.place) =
+      grind only (known.deref.ensures.value, known.element-value.is, known.fields_of-value.is) in
+    let same_place : known.fields_of-value.place ≡ known.fields_of-value-2.place =
+      grind only (found, known.deref-place.ensures.value, known.element-value-2.is, known.fields_of-value-2.is) in
+    let hit : eqb known.fields_of-value.pair pair ≡ true = grind only known.if-pair-pair.is in
+    let unwinds =
+      known.loop-i.invariant.2 ∙ unwind_step pair list known.loop-i.i next known.loop-i-test.is known.i.is found
+      ∙ ap (λ it. cond it (some (known.fields_of-value.place, reverse (take next list))) (specs.unwind pair (reverse (take next list)))) hit in
+    subst (λ it. Unwinds it (Some known.fields_of-value-2.place) list known.args.stack.new) (sym unwinds)
+      (ap Some (sym same_place), ap reverse known.truncate.ensures.keeps)
+
+pub neutral-unwind-loop-i-preserved : needs.neutral-unwind-loop-i-preserved-goal
+neutral-unwind-loop-i-preserved known =
+    let list = known.args.stack.old in
+    let pair = known.args.pair in
+    let next = known.i.result in
+    let found : get_elem? list next ≡ Some (known.fields_of-value.pair, known.fields_of-value.place) =
+      grind only (known.deref.ensures.value, known.element-value.is, known.fields_of-value.is) in
+    let miss : eqb known.fields_of-value.pair pair ≡ false = grind only known.if-pair-pair.is in
+    (
+      omega only (known.i.is, known.loop-i.invariant.0), refl,
+      known.loop-i.invariant.2 ∙ unwind_step pair list known.loop-i.i next known.loop-i-test.is known.i.is found
+      ∙ ap (λ it. cond it (some (known.fields_of-value.place, reverse (take next list))) (specs.unwind pair (reverse (take next list)))) miss
+    )
+
+pub neutral-unwind-returns-clause-found : needs.neutral-unwind-returns-clause-found-goal
+unfolding specs.unwind
+neutral-unwind-returns-clause-found known =
+    let list = known.args.stack.old in
+    let unwinds =
+      known.loop-i.invariant.2
+      ∙ ap (λ it. specs.unwind known.args.pair (reverse (take it list))) {x = known.loop-i.i} {y = 0} (omega only known.loop-i-test.is) in
+    subst (λ it. Unwinds it None list known.args.stack.new) (sym unwinds) (refl, known.end-stack)
+
+-- ---- insert
+
+pub neutral-insert-loop-i-preserved : needs.neutral-insert-loop-i-preserved-goal
+neutral-insert-loop-i-preserved known =
+    let list = known.args.found.old in
+    let i = known.loop-i.i in
+    let next = known.i.result in
+    let is_next : i ≡ suc next = omega only (known.i.is, known.if-i-gt0.is) in
+    let found : get_elem? list next ≡ Some known.element-value.value =
+      ap (get_elem? list) known.i.is ∙ grind only (known.deref.ensures.value, known.element-value.is) in
+    (
+      omega only (known.loop-i.invariant.0, known.i.is), refl,
+      subst (AllFrom (suc known.args.pair.0)) (sym (drop_at list next found))
+        (
+          grind only (known.if-opening-opening.is, known.fields_of-value.is, known.fields_of-pair.is),
+          subst (λ it. AllFrom (suc known.args.pair.0) (drop it list)) is_next known.loop-i.invariant.2
+        )
+    )
+
+pub neutral-insert-returns : needs.neutral-insert-returns-goal
+neutral-insert-returns known =
+    let list = known.args.found.old in
+    let i = known.loop-i.i in
+    let before : (j : ℕ) (x : ℕ × ℕ) → i ≡ suc j → get_elem? list j ≡ Some x → x.0 ≤ known.args.pair.0 =
+      λ j x is found.
+        elim known.not-then-i-gt0.branch [
+          inl way ↦ absurd (omega only (way.if-i-gt0.is, is))
+        | inr way ↦
+            let here : get_elem? list j ≡ Some way.element-value.value =
+              ap (get_elem? list) {x = j} {y = i - 1} (omega only is) ∙ grind only (way.deref.ensures.value, way.element-value.is) in
+            grind only (found, here, way.if-opening-opening.is, way.fields_of-value.is, known.fields_of-pair.is)
+        ] in
+    known.insert.ensures.value
+    ∙ inserted known.args.pair list i known.requires known.loop-i.invariant.2 before known.loop-i.invariant.0

@@ -1,0 +1,466 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- P2, and X5c.
+from RattleGenerated.Prelude use ThisTarget
+mod Paragraph {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.unicode_bidi.crate.proofs.Lists use done_as_is, empty, popped, reverse_push
+from Rattle.unicode_bidi.specs.Laws use seek
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use
+    AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, NSM, ON, PDF, PDI, R, RLE, RLI, RLO, S, WS,
+    class-BidiClass as BidiClass
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- P2
+
+p2 : (depth : ℕ) (t : BidiClass) (rest : List BidiClass)
+    → specs.first_strong depth (t ∷ rest)
+      ≡ cond (specs.is_initiator t) (specs.first_strong (suc depth) rest)
+          (cond (specs.is_pdi t) (specs.first_strong (depth - 1) rest)
+            (cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest)))
+unfolding specs.first_strong
+p2 _ _ _ = refl
+
+pub paragraph-first_strong-returns-then-depth-eq0 : needs.paragraph-first_strong-returns-then-depth-eq0-goal
+paragraph-first_strong-returns-then-depth-eq0 known =
+    let types = known.args.types.now in
+    let i = known.loop-i.i in
+    let t = known.element-types.value in
+    let depth = known.loop-i.depth in
+    let rest = drop (suc i) types in
+    let outside : eqb depth 0 ≡ true = grind only known.if-depth-eq0.is in
+    sym
+      (known.loop-i.invariant.2 ∙ ap (specs.first_strong depth) (drop_at types i known.element-types.is) ∙ p2 depth t rest
+      ∙ ap (λ it. cond it (specs.first_strong (suc depth) rest) (cond (specs.is_pdi t) (specs.first_strong (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest))))
+          (sym known.is_initiator.ensures.value ∙ known.if-is_initiator.is)
+      ∙ ap (λ it. cond it (specs.first_strong (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest)))
+          (sym known.is_pdi.ensures.value ∙ known.if-is_pdi.is)
+      ∙ ap (λ it. cond (it && eqb depth 0) (some t) (specs.first_strong depth rest))
+          (sym known.is_strong.ensures.value ∙ known.if-is_strong.is)
+      ∙ ap (λ it. cond it (some t) (specs.first_strong depth rest)) outside)
+
+pub paragraph-first_strong-loop-i-preserved : needs.paragraph-first_strong-loop-i-preserved-goal
+paragraph-first_strong-loop-i-preserved known =
+    let types = known.args.types.now in
+    let i = known.loop-i.i in
+    let t = known.element-types.value in
+    let depth = known.loop-i.depth in
+    let rest = drop (suc i) types in
+    let after = known.if-is_initiator.depth in
+    let strong_or = cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest) in
+    let step : (after ≤ suc depth) × (specs.first_strong depth (t ∷ rest) ≡ specs.first_strong after rest) =
+      elim known.if-is_initiator.branch [
+        inl way ↦
+          (
+            omega only (way.depth-is, way.depth.is),
+            p2 depth t rest
+            ∙ ap (λ it. cond it (specs.first_strong (suc depth) rest) (cond (specs.is_pdi t) (specs.first_strong (depth - 1) rest) strong_or))
+                (sym known.is_initiator.ensures.value ∙ way.if-is_initiator.is)
+            ∙ ap (λ it. specs.first_strong it rest) (let deeper : suc depth ≡ after = omega only (way.depth-is, way.depth.is) in deeper)
+          )
+      | inr way ↦
+          let not_initiator =
+            p2 depth t rest
+            ∙ ap (λ it. cond it (specs.first_strong (suc depth) rest) (cond (specs.is_pdi t) (specs.first_strong (depth - 1) rest) strong_or))
+                (sym known.is_initiator.ensures.value ∙ way.if-is_initiator.is) in
+          elim way.if-is_pdi.branch [
+            inl pdi ↦
+              let shallower : after ≡ depth - 1 =
+                elim pdi.if-depth-gt0.branch [
+                  inl some_depth ↦ way.depth-is ∙ pdi.depth-is ∙ some_depth.depth-is ∙ some_depth.depth.is
+                | inr no_depth ↦ way.depth-is ∙ pdi.depth-is ∙ no_depth.depth-is ∙ omega only no_depth.if-depth-gt0.is
+                ] in
+              (
+                omega only shallower,
+                not_initiator
+                ∙ ap (λ it. cond it (specs.first_strong (depth - 1) rest) strong_or) (sym way.is_pdi.ensures.value ∙ pdi.if-is_pdi.is)
+                ∙ ap (λ it. specs.first_strong it rest) (sym shallower)
+              )
+          | inr other ↦
+              let same : after ≡ depth = way.depth-is ∙ other.depth-is in
+              let not_found : specs.is_strong t && eqb depth 0 ≡ false =
+                elim other.not-then-is_strong.branch [
+                  inl weak ↦ ap (λ it. it && eqb depth 0) (sym other.is_strong.ensures.value ∙ weak.if-is_strong.is)
+                | inr deep ↦
+                    let inside : eqb depth 0 ≡ false = grind only deep.if-depth-eq0.is in
+                    ap (λ it. it && eqb depth 0) (sym other.is_strong.ensures.value ∙ deep.if-is_strong.is) ∙ inside
+                ] in
+              (
+                omega only same,
+                not_initiator
+                ∙ ap (λ it. cond it (specs.first_strong (depth - 1) rest) strong_or) (sym way.is_pdi.ensures.value ∙ other.if-is_pdi.is)
+                ∙ ap (λ it. cond it (some t) (specs.first_strong depth rest)) not_found
+                ∙ ap (λ it. specs.first_strong it rest) (sym same)
+              )
+          ]
+      ] in
+    (
+      omega only (step.0, known.loop-i.invariant.0, known.i.is),
+      omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+      known.loop-i.invariant.2 ∙ ap (specs.first_strong depth) (drop_at types i known.element-types.is) ∙ step.1
+      ∙ ap (λ it. specs.first_strong after (drop it types)) (let next : suc i ≡ known.i.result = omega only known.i.is in next)
+    )
+
+pub paragraph-first_strong-returns : needs.paragraph-first_strong-returns-goal
+unfolding specs.first_strong
+paragraph-first_strong-returns known =
+    let types = known.args.types.now in
+    sym
+      (known.loop-i.invariant.2
+      ∙ ap (specs.first_strong known.loop-i.depth)
+          (drop_of_length-le types (omega only (known.loop-i-test.is, known.len.ensures.value))))
+
+-- ---- What P2 finds in an isolate
+
+cut : (depth : ℕ) → List BidiClass → List BidiClass
+cut depth rest = elim (specs.matching_pdi depth rest) [ some n ↦ take n rest | none ↦ rest ]
+
+cut_more : (t : BidiClass) (rest : List BidiClass) (at : Option ℕ)
+    → elim (specs.one_more at) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]
+      ≡ t ∷ elim at [ some n ↦ take n rest | none ↦ rest ]
+cut_more _ _ none = refl
+cut_more _ _ (some _) = refl
+
+cut_initiator : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ true
+    → cut depth (t ∷ rest) ≡ t ∷ cut (suc depth) rest
+unfolding cut specs.matching_pdi
+cut_initiator depth t rest is =
+    ap (λ it. elim (cond it (specs.one_more (specs.matching_pdi (suc depth) rest)) (cond (specs.is_pdi t) (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) rest))) (specs.one_more (specs.matching_pdi depth rest)))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) is
+    ∙ cut_more t rest (specs.matching_pdi (suc depth) rest)
+
+cut_end : (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true
+    → cut 0 (t ∷ rest) ≡ []
+unfolding cut specs.matching_pdi
+cut_end t rest isn't is =
+    ap (λ it. elim (cond it (specs.one_more (specs.matching_pdi 1 rest)) (cond (specs.is_pdi t) (some 0) (specs.one_more (specs.matching_pdi 0 rest)))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) isn't
+    ∙ ap (λ it. elim (cond it (some 0) (specs.one_more (specs.matching_pdi 0 rest))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) is
+
+cut_pdi : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true
+    → cut (suc depth) (t ∷ rest) ≡ t ∷ cut depth rest
+unfolding cut specs.matching_pdi
+cut_pdi depth t rest isn't is =
+    let deep : eqb (suc depth) 0 ≡ false = grind in
+    let later = specs.one_more (specs.matching_pdi (suc depth - 1) rest) in
+    ap (λ it. elim (cond it (specs.one_more (specs.matching_pdi (suc (suc depth)) rest)) (cond (specs.is_pdi t) (cond (eqb (suc depth) 0) (some 0) later) (specs.one_more (specs.matching_pdi (suc depth) rest)))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) isn't
+    ∙ ap (λ it. elim (cond it (cond (eqb (suc depth) 0) (some 0) later) (specs.one_more (specs.matching_pdi (suc depth) rest))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) is
+    ∙ ap (λ it. elim (cond it (some 0) later) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) deep
+    ∙ ap (λ it. elim (specs.one_more (specs.matching_pdi it rest)) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ])
+        (let less : suc depth - 1 ≡ depth = omega in less)
+    ∙ cut_more t rest (specs.matching_pdi depth rest)
+
+cut_other : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ false
+    → cut depth (t ∷ rest) ≡ t ∷ cut depth rest
+unfolding cut specs.matching_pdi
+cut_other depth t rest isn't not_pdi =
+    ap (λ it. elim (cond it (specs.one_more (specs.matching_pdi (suc depth) rest)) (cond (specs.is_pdi t) (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) rest))) (specs.one_more (specs.matching_pdi depth rest)))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) isn't
+    ∙ ap (λ it. elim (cond it (cond (eqb depth 0) (some 0) (specs.one_more (specs.matching_pdi (depth - 1) rest))) (specs.one_more (specs.matching_pdi depth rest))) [ some n ↦ take n (t ∷ rest) | none ↦ t ∷ rest ]) not_pdi
+    ∙ cut_more t rest (specs.matching_pdi depth rest)
+
+-- `seek` by the kind of the next type.
+seek_initiator : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ true
+    → seek depth (t ∷ rest) ≡ seek (suc depth) rest
+unfolding seek
+seek_initiator zero t rest is =
+    ap (λ it. cond it (seek 1 rest) (cond (specs.is_pdi t) none (cond (specs.is_strong t) (some t) (seek 0 rest)))) is
+seek_initiator (suc depth) t rest is =
+    ap (λ it. cond it (seek (suc (suc depth)) rest) (cond (specs.is_pdi t) (seek depth rest) (seek (suc depth) rest))) is
+
+seek_end : (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true
+    → seek 0 (t ∷ rest) ≡ none
+unfolding seek
+seek_end t rest isn't is =
+    ap (λ it. cond it (seek 1 rest) (cond (specs.is_pdi t) none (cond (specs.is_strong t) (some t) (seek 0 rest)))) isn't
+    ∙ ap (λ it. cond it none (cond (specs.is_strong t) (some t) (seek 0 rest))) is
+
+seek_pdi : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true
+    → seek (suc depth) (t ∷ rest) ≡ seek depth rest
+unfolding seek
+seek_pdi depth t rest isn't is =
+    ap (λ it. cond it (seek (suc (suc depth)) rest) (cond (specs.is_pdi t) (seek depth rest) (seek (suc depth) rest))) isn't
+    ∙ ap (λ it. cond it (seek depth rest) (seek (suc depth) rest)) is
+
+seek_here : (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ false
+    → seek 0 (t ∷ rest) ≡ cond (specs.is_strong t) (some t) (seek 0 rest)
+unfolding seek
+seek_here t rest isn't not_pdi =
+    ap (λ it. cond it (seek 1 rest) (cond (specs.is_pdi t) none (cond (specs.is_strong t) (some t) (seek 0 rest)))) isn't
+    ∙ ap (λ it. cond it none (cond (specs.is_strong t) (some t) (seek 0 rest))) not_pdi
+
+seek_deep : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ false
+    → seek (suc depth) (t ∷ rest) ≡ seek (suc depth) rest
+unfolding seek
+seek_deep depth t rest isn't not_pdi =
+    ap (λ it. cond it (seek (suc (suc depth)) rest) (cond (specs.is_pdi t) (seek depth rest) (seek (suc depth) rest))) isn't
+    ∙ ap (λ it. cond it (seek depth rest) (seek (suc depth) rest)) not_pdi
+
+p2_after : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) {a b : Bool} → specs.is_initiator t ≡ a → specs.is_pdi t ≡ b
+    → specs.first_strong depth (t ∷ rest)
+      ≡ cond a (specs.first_strong (suc depth) rest)
+          (cond b (specs.first_strong (depth - 1) rest)
+            (cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest)))
+p2_after depth t rest {a = a} p q =
+    p2 depth t rest
+    ∙ ap (λ it. cond it (specs.first_strong (suc depth) rest) (cond (specs.is_pdi t) (specs.first_strong (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest)))) p
+    ∙ ap (λ it. cond a (specs.first_strong (suc depth) rest) (cond it (specs.first_strong (depth - 1) rest) (cond (specs.is_strong t && eqb depth 0) (some t) (specs.first_strong depth rest)))) q
+
+and_false : (b : Bool) → b && false ≡ false
+and_false true = refl
+and_false false = refl
+
+and_true : (b : Bool) → b && true ≡ b
+and_true true = refl
+and_true false = refl
+
+found_inside : (depth : ℕ) (rest : List BidiClass) → specs.first_strong depth (cut depth rest) ≡ seek depth rest
+unfolding cut specs.matching_pdi specs.first_strong seek
+found_inside _ [] = refl
+found_inside depth (t ∷ rest) =
+    split (specs.is_initiator t)
+      (λ is.
+        ap (specs.first_strong depth) (cut_initiator depth t rest is) ∙ p2_after depth t (cut (suc depth) rest) is refl
+        ∙ found_inside (suc depth) rest ∙ sym (seek_initiator depth t rest is))
+      (λ isn't.
+        split (specs.is_pdi t) (λ pdi. at_pdi depth t rest isn't pdi (λ d. found_inside d rest))
+          (λ not_pdi. at_other depth t rest isn't not_pdi (found_inside depth rest)))
+  where
+    at_pdi : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true
+        → ((d : ℕ) → specs.first_strong d (cut d rest) ≡ seek d rest)
+        → specs.first_strong depth (cut depth (t ∷ rest)) ≡ seek depth (t ∷ rest)
+    at_pdi zero t rest isn't pdi _ = ap (specs.first_strong 0) (cut_end t rest isn't pdi) ∙ sym (seek_end t rest isn't pdi)
+    at_pdi (suc depth) t rest isn't pdi before =
+        ap (specs.first_strong (suc depth)) (cut_pdi depth t rest isn't pdi)
+        ∙ p2_after (suc depth) t (cut depth rest) isn't pdi
+        ∙ ap (λ it. specs.first_strong it (cut depth rest)) (let less : suc depth - 1 ≡ depth = omega in less) ∙ before depth ∙ sym (seek_pdi depth t rest isn't pdi)
+
+    at_other : (depth : ℕ) (t : BidiClass) (rest : List BidiClass) → specs.is_initiator t ≡ false → specs.is_pdi t ≡ false
+        → specs.first_strong depth (cut depth rest) ≡ seek depth rest
+        → specs.first_strong depth (cut depth (t ∷ rest)) ≡ seek depth (t ∷ rest)
+    at_other zero t rest isn't not_pdi before =
+        ap (specs.first_strong 0) (cut_other 0 t rest isn't not_pdi) ∙ p2_after 0 t (cut 0 rest) isn't not_pdi
+        ∙ ap (λ it. cond it (some t) (specs.first_strong 0 (cut 0 rest))) (and_true (specs.is_strong t))
+        ∙ ap (cond (specs.is_strong t) (some t)) before ∙ sym (seek_here t rest isn't not_pdi)
+    at_other (suc depth) t rest isn't not_pdi before =
+        ap (specs.first_strong (suc depth)) (cut_other (suc depth) t rest isn't not_pdi)
+        ∙ p2_after (suc depth) t (cut (suc depth) rest) isn't not_pdi
+        ∙ ap (λ it. cond (specs.is_strong t && it) (some t) (specs.first_strong (suc depth) (cut (suc depth) rest)))
+            (let deep : eqb (suc depth) 0 ≡ false = grind in deep)
+        ∙ ap (λ it. cond it (some t) (specs.first_strong (suc depth) (cut (suc depth) rest))) (and_false (specs.is_strong t))
+        ∙ before ∙ sym (seek_deep depth t rest isn't not_pdi)
+
+pub in_isolate : (rest : List BidiClass) → specs.first_strong 0 (specs.inside rest) ≡ seek 0 rest
+unfolding specs.inside cut
+in_isolate rest = found_inside 0 rest
+
+-- ---- X5c
+
+fsi_initiates : (t : BidiClass) → specs.is_fsi t ≡ true → specs.is_initiator t ≡ true
+unfolding specs.is_fsi specs.is_initiator
+fsi_initiates AL is = absurd (grind only is)
+fsi_initiates AN is = absurd (grind only is)
+fsi_initiates B is = absurd (grind only is)
+fsi_initiates BN is = absurd (grind only is)
+fsi_initiates CS is = absurd (grind only is)
+fsi_initiates EN is = absurd (grind only is)
+fsi_initiates ES is = absurd (grind only is)
+fsi_initiates ET is = absurd (grind only is)
+fsi_initiates FSI _ = refl
+fsi_initiates L is = absurd (grind only is)
+fsi_initiates LRE is = absurd (grind only is)
+fsi_initiates LRI _ = refl
+fsi_initiates LRO is = absurd (grind only is)
+fsi_initiates NSM is = absurd (grind only is)
+fsi_initiates ON is = absurd (grind only is)
+fsi_initiates PDF is = absurd (grind only is)
+fsi_initiates PDI is = absurd (grind only is)
+fsi_initiates R is = absurd (grind only is)
+fsi_initiates RLE is = absurd (grind only is)
+fsi_initiates RLI _ = refl
+fsi_initiates RLO is = absurd (grind only is)
+fsi_initiates S is = absurd (grind only is)
+fsi_initiates WS is = absurd (grind only is)
+
+pub isolates_step : (t : BidiClass) (rest : List BidiClass)
+    → specs.resolve_isolates (t ∷ rest)
+      ≡ cond (specs.is_fsi t) (specs.isolate_by (seek 0 rest)) t ∷ specs.resolve_isolates rest
+unfolding specs.resolve_isolates
+isolates_step t rest =
+    ap (λ it. cond (specs.is_fsi t) (specs.isolate_by it) t ∷ specs.resolve_isolates rest) (in_isolate rest)
+
+write_back : {A : Type 0} (old rest : List A) (j : ℕ) (new : A) → j < length old
+    → set (take (suc j) old ++ rest) j new ≡ take j old ++ new ∷ rest
+write_back [] _ _ _ below = absurd (omega only below)
+write_back (_ ∷ _) _ zero _ _ = refl
+write_back (x ∷ old) rest (suc j) new below = ap (λ it. x ∷ it) (write_back old rest j new (omega only below))
+
+here_yet : {A : Type 0} (old rest : List A) (j : ℕ) → j < length old → get_elem? (take (suc j) old ++ rest) j ≡ get_elem? old j
+here_yet [] _ _ below = absurd (omega only below)
+here_yet (_ ∷ _) _ zero _ = refl
+here_yet (_ ∷ old) rest (suc j) below = here_yet old rest j (omega only below)
+
+Seen : Option BidiClass → List (Option BidiClass) → List BidiClass → Type 0
+Seen found outer rest = (found ≡ seek 0 rest) × ((d : ℕ) → get_or (reverse outer) d None ≡ seek (suc d) rest)
+
+pub paragraph-resolve_isolates-loop-i-init : needs.paragraph-resolve_isolates-loop-i-init-goal
+unfolding seek specs.resolve_isolates
+paragraph-resolve_isolates-loop-i-init known =
+    let old = known.args.types.old in
+    let long : length old ≤ known.len-i.result = omega only known.len-i.ensures.value in
+    let nothing = drop_of_length-le old long in
+    (
+      omega only known.len-i.ensures.value, refl,
+      sym (ap (λ it. take known.len-i.result old ++ specs.resolve_isolates it) nothing ∙ append-nil (take known.len-i.result old)
+        ∙ take_of_length-le old long),
+      sym (ap (seek 0) nothing),
+      λ d. ap (λ it. get_or (reverse it) d None) known.new-outer.ensures.value ∙ sym (ap (seek (suc d)) nothing)
+    )
+
+seen_pop : (found : Option BidiClass) (outer after : List (Option BidiClass)) (value : Option BidiClass) (t : BidiClass)
+    (rest : List BidiClass) → specs.is_initiator t ≡ true → Seen found outer rest
+    → after ≡ take (length outer - 1) outer
+    → ((get_elem? outer (length outer - 1) ≡ Some value) ⊎ ((length outer ≡ 0) × (value ≡ None)))
+    → Seen value after (t ∷ rest)
+unfolding Seen
+seen_pop found outer after value t rest is seen after_is (inl last) =
+    let stack = popped outer last in
+    (
+      sym (ap (λ it. get_or it 0 None) stack) ∙ seen.1 0 ∙ sym (seek_initiator 0 t rest is),
+      λ d.
+        ap (λ it. get_or (reverse it) d None) after_is ∙ sym (ap (λ it. get_or it (suc d) None) stack) ∙ seen.1 (suc d)
+        ∙ sym (seek_initiator (suc d) t rest is)
+    )
+seen_pop found outer after value t rest is seen after_is (inr over) =
+    let nothing = empty outer over.0 in
+    (
+      over.1 ∙ sym (ap (λ it. get_or (reverse it) 0 None) nothing) ∙ seen.1 0 ∙ sym (seek_initiator 0 t rest is),
+      λ d.
+        ap (λ it. get_or (reverse it) d None) after_is
+        ∙ ap (λ it. get_or (reverse (take (length it - 1) it)) d None) nothing
+        ∙ sym (ap (λ it. get_or (reverse it) (suc d) None) nothing) ∙ seen.1 (suc d) ∙ sym (seek_initiator (suc d) t rest is)
+    )
+
+seen_push : (found : Option BidiClass) (outer after : List (Option BidiClass)) (t : BidiClass) (rest : List BidiClass)
+    → specs.is_initiator t ≡ false → specs.is_pdi t ≡ true → Seen found outer rest → after ≡ outer ++ [ found ]
+    → Seen None after (t ∷ rest)
+unfolding Seen
+seen_push found outer after t rest isn't is seen after_is =
+    let stack = ap reverse after_is ∙ reverse_push outer found in
+    (
+      sym (seek_end t rest isn't is),
+      λ d. ap (λ it. get_or it d None) stack ∙ below d ∙ sym (seek_pdi d t rest isn't is)
+    )
+  where
+    below : (d : ℕ) → get_or (found ∷ reverse outer) d None ≡ seek d rest
+    below zero = seen.0
+    below (suc d) = seen.1 d
+
+seen_other : (found value : Option BidiClass) (outer : List (Option BidiClass)) (t : BidiClass) (rest : List BidiClass)
+    → specs.is_initiator t ≡ false → specs.is_pdi t ≡ false → Seen found outer rest
+    → value ≡ cond (specs.is_strong t) (some t) found → Seen value outer (t ∷ rest)
+unfolding Seen
+seen_other found value outer t rest isn't not_pdi seen value_is =
+    (
+      value_is ∙ ap (cond (specs.is_strong t) (some t)) seen.0 ∙ sym (seek_here t rest isn't not_pdi),
+      λ d. seen.1 d ∙ sym (seek_deep d t rest isn't not_pdi)
+    )
+
+pub paragraph-resolve_isolates-loop-i-preserved : needs.paragraph-resolve_isolates-loop-i-preserved-goal
+unfolding Seen
+paragraph-resolve_isolates-loop-i-preserved known =
+    let old = known.args.types.old in
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let j = known.i.result in
+    let t = known.element-types.value in
+    let new = known.if-is_initiator.types in
+    let is_next : i ≡ suc j = omega only (known.i.is, known.loop-i-test.is) in
+    let below : j < length old = omega only (is_next, known.loop-i.invariant.0) in
+    let rest = drop (suc j) old in
+    let so_far : list ≡ take (suc j) old ++ specs.resolve_isolates rest =
+      known.loop-i.invariant.2 ∙ ap (λ it. take it old ++ specs.resolve_isolates (drop it old)) is_next in
+    let found : get_elem? old j ≡ Some t =
+      sym (here_yet old (specs.resolve_isolates rest) j below) ∙ ap (λ it. get_elem? it j) (sym so_far) ∙ known.element-types.is in
+    let here = drop_at old j found in
+    let seen : Seen known.loop-i.found known.loop-i.outer rest =
+      subst (λ it. Seen known.loop-i.found known.loop-i.outer (drop it old)) is_next (known.loop-i.invariant.3, known.loop-i.invariant.4) in
+    let go_on : (value : BidiClass) → new ≡ set list j value → value ≡ cond (specs.is_fsi t) (specs.isolate_by (seek 0 rest)) t
+        → new ≡ take j old ++ specs.resolve_isolates (drop j old) =
+      λ value new_is value_is.
+        new_is ∙ ap (λ it. set it j value) so_far ∙ write_back old (specs.resolve_isolates rest) j value below
+        ∙ ap (λ it. take j old ++ it ∷ specs.resolve_isolates rest) value_is
+        ∙ ap (λ it. take j old ++ it) (sym (isolates_step t rest)) ∙ ap (λ it. take j old ++ specs.resolve_isolates it) (sym here) in
+    let kept : new ≡ list → specs.is_fsi t ≡ false → new ≡ take j old ++ specs.resolve_isolates (drop j old) =
+      λ same not_fsi.
+        same ∙ so_far ∙ done_as_is old j (specs.resolve_isolates rest) found
+        ∙ ap (λ it. take j old ++ cond it (specs.isolate_by (seek 0 rest)) t ∷ specs.resolve_isolates rest) (sym not_fsi)
+        ∙ ap (λ it. take j old ++ it) (sym (isolates_step t rest)) ∙ ap (λ it. take j old ++ specs.resolve_isolates it) (sym here) in
+    let both : (new ≡ take j old ++ specs.resolve_isolates (drop j old))
+        × Seen known.if-is_initiator.found known.if-is_initiator.outer (t ∷ rest) =
+      elim known.if-is_initiator.branch [
+        inl way ↦
+          let is = sym known.is_initiator.ensures.value ∙ way.if-is_initiator.is in
+          let last : (get_elem? known.loop-i.outer (length known.loop-i.outer - 1) ≡ Some known.if-is_initiator.found)
+              ⊎ ((length known.loop-i.outer ≡ 0) × (known.if-is_initiator.found ≡ None)) =
+            elim way.match-pop.branch [
+              inl some_left ↦
+                inl (sym way.pop.ensures.last ∙ some_left.in-Some.is ∙ ap Some (sym (way.found-is ∙ some_left.value-is)))
+            | inr none_left ↦ inr (way.pop.ensures.some none_left.in-None.is, way.found-is ∙ none_left.value-is)
+            ] in
+          (
+            elim way.if-is_fsi.branch [
+              inl fsi ↦
+                go_on fsi.isolate_by-types.result (way.types-is ∙ fsi.types-is)
+                  (fsi.isolate_by-types.ensures.value ∙ ap specs.isolate_by seen.0
+                  ∙ sym (ap (λ it. cond it (specs.isolate_by (seek 0 rest)) t) (sym way.is_fsi.ensures.value ∙ fsi.if-is_fsi.is)))
+            | inr not_fsi ↦ kept (way.types-is ∙ not_fsi.types-is) (sym way.is_fsi.ensures.value ∙ not_fsi.if-is_fsi.is)
+            ],
+            seen_pop known.loop-i.found known.loop-i.outer known.if-is_initiator.outer known.if-is_initiator.found t rest is seen
+              (way.outer-is ∙ way.pop.ensures.rest) last
+          )
+      | inr way ↦
+          let isn't = sym known.is_initiator.ensures.value ∙ way.if-is_initiator.is in
+          let not_fsi : specs.is_fsi t ≡ false =
+            split (specs.is_fsi t) (λ is. absurd (cc only (fsi_initiates t is, isn't))) (λ is. is) in
+          (
+            kept way.types-is not_fsi,
+            elim way.if-is_pdi.branch [
+              inl pdi ↦
+                subst (λ it. Seen it known.if-is_initiator.outer (t ∷ rest)) (sym (way.found-is ∙ pdi.found-is))
+                  (seen_push known.loop-i.found known.loop-i.outer known.if-is_initiator.outer t rest isn't
+                    (sym way.is_pdi.ensures.value ∙ pdi.if-is_pdi.is) seen (way.outer-is ∙ pdi.outer-is ∙ pdi.push.ensures.value))
+            | inr other ↦
+                subst (λ it. Seen known.if-is_initiator.found it (t ∷ rest)) (sym (way.outer-is ∙ other.outer-is))
+                  (seen_other known.loop-i.found known.if-is_initiator.found known.loop-i.outer t rest isn't
+                    (sym way.is_pdi.ensures.value ∙ other.if-is_pdi.is) seen
+                    (way.found-is ∙ other.found-is
+                    ∙ elim other.if-is_strong.branch [
+                        inl strong ↦
+                          strong.found-is ∙ sym (ap (λ it. cond it (some t) known.loop-i.found) (sym other.is_strong.ensures.value ∙ strong.if-is_strong.is))
+                      | inr weak ↦
+                          weak.found-is ∙ sym (ap (λ it. cond it (some t) known.loop-i.found) (sym other.is_strong.ensures.value ∙ weak.if-is_strong.is))
+                      ]))
+            ]
+          )
+      ] in
+    (
+      omega only below, known.if-is_initiator.types-keeps_length ∙ known.loop-i.types-keeps_length, both.0,
+      both.1.0 ∙ ap (seek 0) (sym here), λ d. both.1.1 d ∙ ap (seek (suc d)) (sym here)
+    )

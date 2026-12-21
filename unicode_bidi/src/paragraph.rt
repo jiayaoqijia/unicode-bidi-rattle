@@ -1,0 +1,81 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The paragraph level (P2 and P3), and which way a first strong isolate goes (X5c).
+
+use crate::class::{BidiClass, is_fsi, is_initiator, is_pdi, is_strong};
+
+/// P2: the first character of type L, AL or R outside of isolates.
+pub(crate) fn first_strong(types: &[BidiClass]) -> Option<BidiClass>
+    ensures { result ≡ specs.first_strong 0 types.now }
+{
+    let mut depth: usize = 0;
+    let mut i = 0;
+    while i < types.len() {
+        let t = types[i];
+        if is_initiator(t) {
+            depth += 1;
+        } else if is_pdi(t) {
+            if depth > 0 {
+                depth -= 1;
+            }
+        } else if is_strong(t) && depth == 0 {
+            return Some(t);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// P3
+#[inline]
+pub(crate) fn level_by(found: Option<BidiClass>) -> u8
+    ensures { result ≡ specs.level_by found }
+    ensures low { result ≤ 1 }
+{
+    match found {
+        None | Some(BidiClass::L) => 0,
+        Some(_) => 1,
+    }
+}
+
+/// X5c: turns each FSI into an LRI or an RLI if there is a strong character to go by.
+///
+/// This goes from the end to the start. `found` is what P2 finds from here up to the next PDI that matches no isolate
+/// initiator from here on, and `outer` has the same for the places after that PDI, after the one after it, and so on.
+pub(crate) fn resolve_isolates(types: &mut [BidiClass])
+    ensures { types.new ≡ specs.resolve_isolates types.old }
+{
+    let mut outer: Vec<Option<BidiClass>> = Vec::new();
+    let mut found = None;
+    let mut i = types.len();
+    while i > 0 {
+        i -= 1;
+        let t = types[i];
+        if is_initiator(t) {
+            if is_fsi(t) {
+                types[i] = isolate_by(found);
+            }
+            found = match outer.pop() {
+                Some(after) => after,
+                None => None,
+            };
+        } else if is_pdi(t) {
+            outer.push(found);
+            found = None;
+        } else if is_strong(t) {
+            found = Some(t);
+        }
+    }
+}
+
+#[inline]
+fn isolate_by(found: Option<BidiClass>) -> BidiClass
+    ensures { result ≡ specs.isolate_by found }
+{
+    match found {
+        None => BidiClass::FSI,
+        Some(BidiClass::L) => BidiClass::LRI,
+        Some(_) => BidiClass::RLI,
+    }
+}

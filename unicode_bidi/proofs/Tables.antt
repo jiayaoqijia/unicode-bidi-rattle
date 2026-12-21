@@ -1,0 +1,166 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The packed tables say what the data of Unicode says. The proof checker computes both, for every character.
+from RattleGenerated.Prelude use ThisTarget
+mod Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.unicode_bidi.crate.contracts {𝓁} use
+    tables-BRACKET_INDEX-value, tables-BRACKET_ROWS-value, tables-CLASSES-value, tables-CLASS_INDEX-value,
+    tables-CLASS_ROWS-value
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+from Rattle.unicode_bidi.specs use bracket_in, bracket_of, class_in, class_of
+from Rattle.unicode_bidi.specs.Data use brackets, classes
+from Rattle.unicode_bidi.specs.Tables use
+    all_nine, all_unpacked, all_zero, code_of, in_order, in_row, is_a_row, mark_of, none_in, none_within, walk, walk_at, row_at, same_count, split,
+    unpacked, walk_marks, walk_marks_at
+from Rattle.unicode_bidi.types use
+    AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, NSM, ON, PDF, PDI, R, RLE, RLI, RLO, S, WS,
+    class-BidiClass as BidiClass
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev class_rows : List (List ℕ)
+class_rows = all_unpacked tables-CLASS_ROWS-value
+
+classes_fine : walk class_rows 0 classes tables-CLASS_INDEX-value ≡ true
+unfolding classes code_of
+classes_fine = refl
+
+classes_in_order : in_order 0 classes ≡ true
+unfolding classes
+classes_in_order = refl
+
+class_there : (c : ℕ) {t : ℕ} → get_elem? tables-CLASS_INDEX-value (c / 128) ≡ some t
+    → get_elem? (get_or class_rows t []) (c % 128) ≡ some (code_of (class_of c))
+unfolding class_of
+class_there c found =
+    walk_at class_rows 0 classes tables-CLASS_INDEX-value (c / 128) (c % 128) classes_fine classes_in_order refl refl
+      found omega
+    ∙ ap (λ it. some (code_of (class_in classes it))) {x = 0 + c / 128 * 128 + c % 128} {y = c} omega
+
+pub class_row : (c : ℕ) {t : ℕ} → get_elem? tables-CLASS_INDEX-value (c / 128) ≡ some t → t < 183
+class_row c {t = t} found =
+    omega only (is_a_row class_rows t (c % 128) (class_there c found), same_count tables-CLASS_ROWS-value,
+      let size : length tables-CLASS_ROWS-value ≡ 183 = refl in size)
+
+-- The class of a character is where the two tables say.
+pub class_at : (c : ℕ) {t eight : ℕ} {row : List ℕ} → get_elem? tables-CLASS_INDEX-value (c / 128) ≡ some t
+    → get_elem? tables-CLASS_ROWS-value t ≡ some row → get_elem? row (c % 128 / 8) ≡ some eight
+    → eight / 2 ^ (c % 8 * 8) % 256 ≡ code_of (class_of c)
+class_at c {t = t} {eight = eight} {row = row} found row_is is =
+    let there = class_there c found in
+    let here : get_elem? (unpacked row) (c % 128) ≡ some (eight / 2 ^ (c % 8 * 8) % 256) =
+      ap (get_elem? (unpacked row)) {x = c % 128} {y = c % 128 / 8 * 8 + c % 8} omega
+      ∙ in_row row (c % 128 / 8) (c % 8) is omega in
+    grind only (there, here, row_at tables-CLASS_ROWS-value t row_is)
+
+block_at : (blocks : List (List ℕ)) (t : ℕ) {block : List ℕ} → get_elem? blocks t ≡ some block → get_or blocks t [] ≡ block
+block_at [] _ is = absurd (grind only is)
+block_at (_ ∷ _) zero is = grind only is
+block_at (_ ∷ rest) (suc t) is = block_at rest t is
+
+pub decoded : (t : BidiClass) → get_elem? tables-CLASSES-value (code_of t) ≡ some t
+unfolding code_of
+decoded AL = refl
+decoded AN = refl
+decoded B = refl
+decoded BN = refl
+decoded CS = refl
+decoded EN = refl
+decoded ES = refl
+decoded ET = refl
+decoded FSI = refl
+decoded L = refl
+decoded LRE = refl
+decoded LRI = refl
+decoded LRO = refl
+decoded NSM = refl
+decoded ON = refl
+decoded PDF = refl
+decoded PDI = refl
+decoded R = refl
+decoded RLE = refl
+decoded RLI = refl
+decoded RLO = refl
+decoded S = refl
+decoded WS = refl
+
+brackets_fine : walk_marks tables-BRACKET_ROWS-value 0 brackets tables-BRACKET_INDEX-value ≡ true
+unfolding brackets
+brackets_fine = refl
+
+no_more : none_within 0x10000 0x110000 brackets ≡ true
+unfolding brackets
+no_more = refl
+
+mark_there : (c : ℕ) {t : ℕ} → get_elem? tables-BRACKET_INDEX-value (c / 128) ≡ some t
+    → get_elem? (get_or tables-BRACKET_ROWS-value t []) (c % 128) ≡ some (mark_of (bracket_of c))
+unfolding bracket_of
+mark_there c found =
+    walk_marks_at tables-BRACKET_ROWS-value 0 brackets tables-BRACKET_INDEX-value (c / 128) (c % 128) brackets_fine refl
+      refl found omega
+    ∙ ap (λ it. some (mark_of (bracket_in brackets it))) {x = 0 + c / 128 * 128 + c % 128} {y = c} omega
+
+pub mark_row : (c : ℕ) {t : ℕ} → get_elem? tables-BRACKET_INDEX-value (c / 128) ≡ some t → t < 14
+mark_row c {t = t} found = is_a_row tables-BRACKET_ROWS-value t (c % 128) (mark_there c found)
+
+pub mark_at : (c : ℕ) {t mark : ℕ} {block : List ℕ} → get_elem? tables-BRACKET_INDEX-value (c / 128) ≡ some t
+    → get_elem? tables-BRACKET_ROWS-value t ≡ some block → get_elem? block (c % 128) ≡ some mark
+    → mark ≡ mark_of (bracket_of c)
+mark_at c {t = t} found row is = grind only (mark_there c found, is, block_at tables-BRACKET_ROWS-value t row)
+
+all_named : (pairs : List (ℕ × ℕ × ℕ)) → Bool
+all_named [] = true
+all_named (pair ∷ rest) = ltb 0 pair.2 && all_named rest
+
+named_in : (pairs : List (ℕ × ℕ × ℕ)) (c name : ℕ) → all_named pairs ≡ true → bracket_in pairs c ≡ some (name, false)
+    → name ≢ 0
+unfolding all_named
+named_in [] _ _ _ is = absurd (grind only is)
+named_in (pair ∷ rest) c name fine is =
+    split (eqb pair.0 c) (λ hit. absurd (grind only (hit, is))) (λ no.
+      split (eqb pair.1 c) (λ hit. grind only (no, hit, is, fine))
+        (λ neither. named_in rest c name (grind_qf only fine) (grind only (no, neither, is))))
+
+-- What stands for a pair is never 0, which marks a character that is no bracket.
+pub named : (c name : ℕ) → bracket_of c ≡ some (name, false) → name ≢ 0
+unfolding all_named bracket_of brackets
+named c name is = named_in brackets c name refl is
+
+pub code_below : (t : BidiClass) → code_of t < 23
+unfolding code_of
+code_below AL = omega
+code_below AN = omega
+code_below B = omega
+code_below BN = omega
+code_below CS = omega
+code_below EN = omega
+code_below ES = omega
+code_below ET = omega
+code_below FSI = omega
+code_below L = omega
+code_below LRE = omega
+code_below LRI = omega
+code_below LRO = omega
+code_below NSM = omega
+code_below ON = omega
+code_below PDF = omega
+code_below PDI = omega
+code_below R = omega
+code_below RLE = omega
+code_below RLI = omega
+code_below RLO = omega
+code_below S = omega
+code_below WS = omega
+
+pub no_bracket : (c : ℕ) → 0x10000 ≤ c → c < 0x110000 → bracket_of c ≡ none
+unfolding bracket_of
+no_bracket c after before = none_in 0x10000 0x110000 c brackets no_more after before

@@ -1,0 +1,285 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- W1 to W7.
+from RattleGenerated.Prelude use ThisTarget
+mod Weak {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+use Rattle.unicode_bidi.types as types
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.unicode_bidi.crate.proofs.Lists use done_as_is, pass_on, passed
+from Rattle.unicode_bidi.crate.proofs.Stretches use
+    fill_more, filled, filled_length, number_passed, numbers_filled, numbers_left, reaches_nothing, reaches_there, stretch_grows,
+    stretch_starts, w5_previous
+from Rattle.unicode_bidi.types use EN, ON
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub weak-w1-loop-i-preserved : needs.weak-w1-loop-i-preserved-goal
+unfolding specs.w1
+weak-w1-loop-i-preserved known =
+    pass_on known.loop-i.types known.borrow-deref_mut.new known.loop-i.i known.i.result known.element-value.value
+      known.w1_type-previous.result (specs.w1 known.args.sos known.args.types.old) (specs.w1 known.loop-i.previous)
+      (specs.w1 known.w1_type-previous.result) (grind only (known.deref.ensures.value, known.element-value.is)) known.i.is
+      (grind only (known.deref_mut.ensures, known.end-value)) known.loop-i.invariant.1
+      (grind_qf only (known.w1_type-previous.ensures.value))
+
+pub weak-w1-returns : needs.weak-w1-returns-goal
+unfolding specs.w1
+weak-w1-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w1 known.args.sos known.args.types.old) (specs.w1 known.loop-i.previous) known.loop-i-test.is
+        known.len.ensures.value known.loop-i.invariant.1 refl
+
+pub weak-w2-loop-i-preserved : needs.weak-w2-loop-i-preserved-goal
+unfolding specs.w2
+weak-w2-loop-i-preserved known =
+    pass_on known.loop-i.types known.borrow-deref_mut.new known.loop-i.i known.i.result known.element-value.value
+      known.w2_type-deref_mut.result (specs.w2 known.args.sos known.args.types.old) (specs.w2 known.loop-i.strong)
+      (specs.w2 known.last_strong-strong.result) (grind only (known.deref-t.ensures.value, known.element-value.is)) known.i.is
+      (grind only (known.deref_mut.ensures, known.end-value)) known.loop-i.invariant.1
+      (grind_qf only (known.w2_type-deref_mut.ensures.value, known.last_strong-strong.ensures.value))
+
+pub weak-w2-returns : needs.weak-w2-returns-goal
+unfolding specs.w2
+weak-w2-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w2 known.args.sos known.args.types.old) (specs.w2 known.loop-i.strong) known.loop-i-test.is
+        known.len.ensures.value known.loop-i.invariant.1 refl
+
+pub weak-w3-loop-i-preserved : needs.weak-w3-loop-i-preserved-goal
+unfolding specs.w3
+weak-w3-loop-i-preserved known =
+    pass_on known.loop-i.types known.borrow-deref_mut.new known.loop-i.i known.i.result known.element-value.value
+      known.w3_type-deref_mut.result (specs.w3 known.args.types.old) specs.w3
+      specs.w3 (grind only (known.deref.ensures.value, known.element-value.is)) known.i.is
+      (grind only (known.deref_mut.ensures, known.end-value)) known.loop-i.invariant.1
+      (grind_qf only (known.w3_type-deref_mut.ensures.value))
+
+pub weak-w3-returns : needs.weak-w3-returns-goal
+unfolding specs.w3
+weak-w3-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w3 known.args.types.old) specs.w3 known.loop-i-test.is
+        known.len.ensures.value known.loop-i.invariant.1 refl
+
+pub weak-w4-returns : needs.weak-w4-returns-goal
+unfolding specs.w4
+weak-w4-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w4 known.args.sos known.args.types.old) (specs.w4 known.loop-i.previous) known.loop-i-test.is
+        known.len.ensures.value known.loop-i.invariant.1 refl
+
+pub weak-w6-loop-i-preserved : needs.weak-w6-loop-i-preserved-goal
+unfolding specs.w6
+weak-w6-loop-i-preserved known =
+    pass_on known.loop-i.types known.borrow-deref_mut.new known.loop-i.i known.i.result known.element-value.value
+      known.w6_type-deref_mut.result (specs.w6 known.args.types.old) specs.w6
+      specs.w6 (grind only (known.deref.ensures.value, known.element-value.is)) known.i.is
+      (grind only (known.deref_mut.ensures, known.end-value)) known.loop-i.invariant.1
+      (grind_qf only (known.w6_type-deref_mut.ensures.value))
+
+pub weak-w6-returns : needs.weak-w6-returns-goal
+unfolding specs.w6
+weak-w6-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w6 known.args.types.old) specs.w6 known.loop-i-test.is
+        known.len.ensures.value known.loop-i.invariant.1 refl
+
+pub weak-w7-loop-i-preserved : needs.weak-w7-loop-i-preserved-goal
+unfolding specs.w7
+weak-w7-loop-i-preserved known =
+    pass_on known.loop-i.types known.borrow-deref_mut.new known.loop-i.i known.i.result known.element-value.value
+      known.w7_type-deref_mut.result (specs.w7 known.args.sos known.args.types.old) (specs.w7 known.loop-i.strong)
+      (specs.w7 known.last_strong-strong.result) (grind only (known.deref-t.ensures.value, known.element-value.is)) known.i.is
+      (grind only (known.deref_mut.ensures, known.end-value)) known.loop-i.invariant.1
+      (grind_qf only (known.w7_type-deref_mut.ensures.value, known.last_strong-strong.ensures.value))
+
+pub weak-w7-returns : needs.weak-w7-returns-goal
+unfolding specs.w7
+weak-w7-returns known =
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w7 known.args.sos known.args.types.old) (specs.w7 known.loop-i.strong) known.loop-i-test.is
+        known.len.ensures.value known.loop-i.invariant.1 refl
+
+peek_there : (list : List types.class-BidiClass) (i : ℕ) {next : types.class-BidiClass} → get_elem? list (i + 1) ≡ Some next
+    → (specs.is_en next ≡ specs.starts_with specs.is_en (drop (suc i) list))
+      × (specs.is_an next ≡ specs.starts_with specs.is_an (drop (suc i) list))
+peek_there list i {next = next} found =
+    let there = drop_at list (suc i) (ap (get_elem? list) {x = suc i} {y = i + 1} omega ∙ found) in
+    (sym (ap (specs.starts_with specs.is_en) there), sym (ap (specs.starts_with specs.is_an) there))
+
+peek_nothing : (list : List types.class-BidiClass) (i : ℕ) (next : types.class-BidiClass) → next ≡ ON → length list ≤ i + 1
+    → (specs.is_en next ≡ specs.starts_with specs.is_en (drop (suc i) list))
+      × (specs.is_an next ≡ specs.starts_with specs.is_an (drop (suc i) list))
+unfolding specs.is_en specs.is_an
+peek_nothing list i next is_on long =
+    let there = drop_of_length-le list {i = suc i} (omega only long) in
+    (
+      ap specs.is_en is_on ∙ sym (ap (specs.starts_with specs.is_en) there),
+      ap specs.is_an is_on ∙ sym (ap (specs.starts_with specs.is_an) there)
+    )
+
+pub weak-w4-loop-i-preserved : needs.weak-w4-loop-i-preserved-goal
+unfolding specs.w4
+weak-w4-loop-i-preserved known =
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let next = known.if-i-len.next in
+    let peeked :
+      (specs.is_en next ≡ specs.starts_with specs.is_en (drop (suc i) list))
+        × (specs.is_an next ≡ specs.starts_with specs.is_an (drop (suc i) list)) =
+      elim known.if-i-len.branch [
+        inl way ↦
+          peek_there list i (grind only (way.deref-next.ensures.value, way.element-value.is, way.next-is))
+      | inr way ↦
+          peek_nothing list i next way.next-is (omega only (way.if-i-len.is, known.len-2.ensures.value))
+      ] in
+    pass_on list known.borrow-deref_mut.new i known.i.result known.element-value.value known.w4_type-previous.result
+      (specs.w4 known.args.sos known.args.types.old) (specs.w4 known.loop-i.previous) (specs.w4 known.w4_type-previous.result)
+      (grind only (known.deref.ensures.value, known.element-value.is)) known.i.is
+      (grind only (known.deref_mut.ensures, known.end-value)) known.loop-i.invariant.1
+      (grind_qf only (known.w4_type-previous.ensures.value, peeked.0, peeked.1))
+
+pub weak-w5-loop-i-init : needs.weak-w5-loop-i-init-goal
+weak-w5-loop-i-init known =
+    (omega, λ previous is. w5_previous known.args.sos previous known.args.types.old (sym (is ∙ known.is_en-after_number.ensures.value)))
+
+pub weak-w5-loop-i-preserved : needs.weak-w5-loop-i-preserved-goal
+weak-w5-loop-i-preserved known =
+    let found : get_elem? known.loop-i.types known.loop-i.i ≡ Some known.element-value.value =
+      grind only (known.deref-t.ensures.value, known.element-value.is) in
+    (
+      omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+      λ previous is.
+        number_passed (specs.w5 known.args.sos known.args.types.old) known.loop-i.types known.loop-i.i known.i.result
+          known.loop-i.after_number {t = known.element-value.value} known.loop-i.invariant.1 found
+          (sym known.is_et.ensures.value ∙ known.if-not-is_et.is) known.i.is previous
+          (is ∙ known.is_en-after_number-then-not-is_et.ensures.value)
+    )
+
+pub weak-w5-loop-end-init : needs.weak-w5-loop-end-init-goal
+weak-w5-loop-end-init known =
+    stretch_starts specs.is_et known.loop-i.types known.loop-i.i known.end.result {t = known.element-value.value}
+      (grind only (known.deref-t.ensures.value, known.element-value.is))
+      (sym known.is_et.ensures.value ∙ known.if-not-is_et.is) known.end.is
+
+pub weak-w5-loop-end-preserved : needs.weak-w5-loop-end-preserved-goal
+weak-w5-loop-end-preserved known =
+    stretch_grows specs.is_et known.loop-i.types known.loop-i.i known.loop-end.end known.end-2.result
+      {t = known.element-value-2.value} known.loop-end.invariant
+      (grind only (known.deref.ensures.value, known.element-value-2.is))
+      (sym known.is_et-then-end-len.ensures.value ∙ known.if-is_et.is) known.end-2.is
+
+pub weak-w5-loop-i-preserved-2 : needs.weak-w5-loop-i-preserved-2-goal
+weak-w5-loop-i-preserved-2 known =
+    let list = known.loop-i.types in
+    let i = known.loop-i.i in
+    let end = known.loop-end.end in
+    let whole = specs.w5 known.args.sos known.args.types.old in
+    let stretch = known.loop-end.invariant in
+    let order : i ≤ end = omega only stretch.0 in
+    let no_more : (specs.reaches_number (drop end list) ≡ false) ⊎ (end < length list) =
+      elim known.not-then-end-len.branch [
+        inl way ↦ inl (reaches_nothing list end (omega only (way.if-end-len.is, known.len-2.ensures.value)))
+      | inr way ↦ inr (omega only (way.if-end-len.is, known.len-2.ensures.value))
+      ] in
+    let head : (t : _) → get_elem? list end ≡ Some t → specs.reaches_number (drop end list) ≡ specs.is_en t =
+      λ t found.
+        elim known.not-then-end-len.branch [
+          inl way ↦ absurd (omega only (at_bound list end found, way.if-end-len.is, known.len-2.ensures.value))
+        | inr way ↦
+            reaches_there list end found
+              (grind only (way.deref.ensures.value, way.element-value-2.is, found, way.is_et-then-end-len.ensures.value, way.if-is_et.is))
+        ] in
+    elim known.after-if-after_number.branch [
+      inl way ↦
+        let number : known.loop-i.after_number || specs.reaches_number (drop end list) ≡ true =
+          elim way.after-if-after_number-2.branch [
+            inl yes_case ↦ ap (λ it. it || specs.reaches_number (drop end list)) yes_case.if-after_number.is
+          | inr later ↦
+              let is_head =
+                head later.element-value-2.value (grind only (later.deref-then-end-len.ensures.value, later.element-value-2.is)) in
+              grind_qf only (is_head, later.is_en.ensures.value, later.if-is_en.is)
+          ] in
+        let after_is : known.after-if-after_number.types ≡ filled list i end EN = way.types-is ∙ way.fill.ensures.value in
+        (
+          omega only (stretch.1, ap length after_is, filled_length list i end EN order stretch.1),
+          λ previous is.
+            subst (λ it. whole ≡ take end it ++ specs.w5 previous (drop end it)) (sym after_is)
+              (numbers_filled whole list i end known.loop-i.after_number known.loop-i.invariant.1 stretch number previous
+                (is ∙ way.after_number-is))
+        )
+    | inr way ↦
+        let none : specs.reaches_number (drop end list) ≡ false =
+          elim way.not-then-end-len-2.branch [
+            inl over ↦
+              reaches_nothing list end (omega only (over.if-end-len-else-after_number.is, way.len-else-after_number.ensures.value))
+          | inr later ↦
+              let is_head =
+                head later.element-value-2.value (grind only (later.deref-then-end-len.ensures.value, later.element-value-2.is)) in
+              grind_qf only (is_head, later.is_en.ensures.value, later.if-is_en.is)
+          ] in
+        (
+          subst (λ it. end ≤ length it) (sym way.types-is) stretch.1,
+          λ previous is.
+            subst (λ it. whole ≡ take end it ++ specs.w5 previous (drop end it)) (sym way.types-is)
+              (numbers_left whole list i end known.loop-i.after_number known.loop-i.invariant.1 stretch way.if-after_number.is
+                none previous (is ∙ way.after_number-is))
+        )
+    ]
+
+pub weak-w5-returns : needs.weak-w5-returns-goal
+unfolding specs.w5 specs.is_en
+weak-w5-returns known =
+    let p = cond known.loop-i.after_number EN ON in
+    let p_is : specs.is_en p ≡ known.loop-i.after_number = grind_qf in
+    known.end-types
+    ∙ passed known.loop-i.types known.loop-i.i known.len.result (specs.w5 known.args.sos known.args.types.old) (specs.w5 p)
+        known.loop-i-test.is known.len.ensures.value (known.loop-i.invariant.1 p p_is) refl
+
+pub weak-fill-loop-i-init : needs.weak-fill-loop-i-init-goal
+unfolding replicate
+weak-fill-loop-i-init known =
+    let start = known.args.start in
+    let list = known.args.types.old in
+    (
+      omega, known.requires.0, known.requires.1,
+      sym (ap (λ it. take start list ++ (replicate it known.args.t ++ drop start list)) {x = start - start} {y = 0} omega
+      ∙ take-append-drop start list)
+    )
+
+pub weak-fill-loop-i-preserved : needs.weak-fill-loop-i-preserved-goal
+weak-fill-loop-i-preserved known =
+    let start = known.args.start in
+    let i = known.loop-i.i in
+    let t = known.args.t in
+    let old = known.args.types.old in
+    let more : i < known.args.end = known.loop-i-test.is in
+    let order : start ≤ i = known.loop-i.invariant.0 in
+    let below : i < length old = grind only (more, known.requires.1) in
+    let written : known.borrow-deref_mut.new ≡ set known.loop-i.types i t =
+      grind only (known.deref_mut.ensures, known.end-value) in
+    let now : known.borrow-deref_mut.new ≡ filled old start known.i.result t =
+      written ∙ ap (λ it. set it i t) known.loop-i.invariant.3 ∙ fill_more old start i t order below
+      ∙ ap (λ it. filled old start it t) {x = suc i} {y = known.i.result} (omega only known.i.is) in
+    (
+      omega only (order, known.i.is), omega only (more, known.i.is),
+      omega only (
+        ap length now, filled_length old start known.i.result t (omega only (order, known.i.is))
+          (omega only (below, known.i.is)), known.requires.1),
+      now
+    )

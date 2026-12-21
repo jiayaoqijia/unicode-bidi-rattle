@@ -1,0 +1,160 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Characters, their types, and one value for each byte.
+from RattleGenerated.Prelude use ThisTarget
+mod Texts {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.unicode_bidi.crate.needs {𝓁} as needs
+use Rattle.unicode_bidi.specs as specs
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.unicode_bidi.types as types
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back, has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use took_first, utf8_after
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes, encode, encode_all
+from Rattle.unicode_bidi.specs use AtMost, spread
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What `next` takes from a text is the first of its characters.
+pub first_of : (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsUtf8 text → IsFirst text c rest
+    → IsUtf8 rest × (characters_of text ≡ c ∷ characters_of rest)
+first_of text c rest utf8 first =
+    let all = has_its_characters text utf8 in
+    let (later, scalars, is_rest, is_all) = took_first (characters_of text) c rest all.0 (first.0, sym all.1 ∙ first.1) in
+    (utf8_after c rest first utf8, is_all ∙ ap (λ it. c ∷ it) (sym (ap characters_of is_rest ∙ characters_back later scalars)))
+
+pub text-decode-loop-c-preserved : needs.text-decode-loop-c-preserved-goal
+text-decode-loop-c-preserved known =
+    let old = known.loop-c.c-iterator in
+    let c = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let took : Takes IsFirst old (some c) rest =
+      subst (λ it. Takes IsFirst old it rest) known.in-Some.is known.next.ensures.value.lower in
+    let found = first_of old c rest known.loop-c.invariant.0 took in
+    (
+      found.0,
+      known.loop-c.invariant.1 ∙ ap (λ it. known.loop-c.chars ++ it) found.1
+      ∙ sym (append_assoc known.loop-c.chars [ c ] (characters_of rest))
+      ∙ ap (λ it. it ++ characters_of rest) (sym known.push.ensures.value)
+    )
+
+pub text-decode-returns-clause-whole : needs.text-decode-returns-clause-whole-goal
+text-decode-returns-clause-whole known =
+    let nothing : known.loop-c.c-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    ap encode_all
+      (sym (ap (λ it. known.loop-c.chars ++ characters_of it) nothing ∙ append-nil known.loop-c.chars) ∙ sym known.loop-c.invariant.1)
+    ∙ sym (has_its_characters known.args.text.now known.chars.ensures.is_utf8).1
+
+pub at_most : (most : ℕ) (list : List ℕ) (i : ℕ) {n : ℕ} → AtMost most list → get_elem? list i ≡ Some n → n ≤ most
+at_most _ [] _ _ found = absurd (grind only found)
+at_most most (m ∷ _) zero {n = n} all found = let same : m ≡ n = grind only found in subst (λ it. it ≤ most) same all.0
+at_most most (_ ∷ list) (suc i) all found = at_most most list i all.1 found
+
+mod _ {A : Type 0} (chars : List ℕ) (values : List A) where
+  pub spread_step : (i : ℕ) (c : ℕ) (a : A) → get_elem? chars i ≡ Some c → get_elem? values i ≡ Some a
+      → spread (drop i chars) (drop i values)
+        ≡ replicate (length (encode c)) a ++ spread (drop (suc i) chars) (drop (suc i) values)
+  unfolding spread
+  spread_step i c a char value =
+      ap (λ it. spread it (drop i values)) (drop_at chars i char) ∙ ap (spread (c ∷ drop (suc i) chars)) (drop_at values i value)
+
+  pub spread_done : (i : ℕ) → length chars ≤ i → spread (drop i chars) (drop i values) ≡ []
+  unfolding spread
+  spread_done i long = ap (λ it. spread it (drop i values)) (drop_of_length-le chars long)
+
+pub one_written : {A : Type 0} (out new : List A) (a : A) (left next : ℕ) (rest : List A) → 0 < left → next ≡ left - 1
+    → new ≡ out ++ [ a ] → out ++ (replicate left a ++ rest) ≡ new ++ (replicate next a ++ rest)
+unfolding replicate
+one_written out new a left next rest more next_is new_is =
+    ap (λ it. out ++ (replicate it a ++ rest)) {x = left} {y = suc next} (omega only (more, next_is))
+    ∙ sym (append_assoc out [ a ] (replicate next a ++ rest)) ∙ ap (λ it. it ++ (replicate next a ++ rest)) (sym new_is)
+
+pub all_written : {A : Type 0} (out : List A) (a : A) (left : ℕ) (rest : List A) → left ≤ 0
+    → out ++ (replicate left a ++ rest) ≡ out ++ rest
+unfolding replicate
+all_written out a left rest none_left = ap (λ it. out ++ (replicate it a ++ rest)) {x = left} {y = 0} (omega only none_left)
+
+pub text-spread_types-loop-left-init : needs.text-spread_types-loop-left-init-goal
+text-spread_types-loop-left-init known t value =
+    let chars = known.args.chars.now in
+    let values = known.args.types.now in
+    let i = known.loop-i.i in
+    known.loop-i.invariant.1
+    ∙ ap (λ it. known.loop-i.out ++ it) (spread_step chars values i known.element-chars.value t known.element-chars.is value)
+    ∙ ap (λ it. known.loop-i.out ++ (replicate it t ++ spread (drop (suc i) chars) (drop (suc i) values)))
+        (sym known.len_utf8-left.ensures.value)
+
+pub text-spread_types-loop-left-preserved : needs.text-spread_types-loop-left-preserved-goal
+text-spread_types-loop-left-preserved known t value =
+    let same : known.element-types.value ≡ t = grind only (known.element-types.is, value) in
+    known.loop-left.invariant t value
+    ∙ one_written known.loop-left.out known.borrow-push.new t known.loop-left.left known.left.result
+        (spread (drop (suc known.loop-i.i) known.args.chars.now) (drop (suc known.loop-i.i) known.args.types.now))
+        known.loop-left-test.is known.left.is (known.push.ensures.value ∙ ap (λ it. known.loop-left.out ++ [ it ]) same)
+
+pub text-spread_types-loop-i-preserved : needs.text-spread_types-loop-i-preserved-goal
+text-spread_types-loop-i-preserved known =
+    let chars = known.args.chars.now in
+    let values = known.args.types.now in
+    let i = known.loop-i.i in
+    let below : i < length chars = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let here = has_some values i (omega only (below, known.requires)) in
+    (
+      omega only (below, known.i.is),
+      known.loop-left.invariant here.0 here.1
+      ∙ all_written known.loop-left.out here.0 known.loop-left.left (spread (drop (suc i) chars) (drop (suc i) values)) known.loop-left-test.is
+      ∙ ap (λ it. known.loop-left.out ++ spread (drop it chars) (drop it values)) (let next : suc i ≡ known.i.result = omega only known.i.is in next)
+    )
+
+pub text-spread_types-returns : needs.text-spread_types-returns-goal
+text-spread_types-returns known =
+    sym
+      (known.loop-i.invariant.1
+      ∙ ap (λ it. known.loop-i.out ++ it)
+          (spread_done known.args.chars.now known.args.types.now known.loop-i.i (omega only (known.loop-i-test.is, known.len-2.ensures.value)))
+      ∙ append-nil known.loop-i.out)
+
+pub text-spread_levels-from_number-level-requires : needs.text-spread_levels-from_number-level-requires-goal
+text-spread_levels-from_number-level-requires known = at_most 126 known.args.levels.now known.loop-i.i known.requires.low known.element-levels.is
+
+pub text-spread_levels-loop-left-init : needs.text-spread_levels-loop-left-init-goal
+text-spread_levels-loop-left-init known =
+    let chars = known.args.chars.now in
+    let values = known.args.levels.now in
+    let i = known.loop-i.i in
+    let level = known.from_number-level.result in
+    known.loop-i.invariant.1
+    ∙ ap (λ it. known.loop-i.out ++ it)
+        (spread_step chars values i known.element-chars.value level known.element-chars.is
+          (known.element-levels.is ∙ ap Some (sym known.from_number-level.ensures.value)))
+    ∙ ap (λ it. known.loop-i.out ++ (replicate it level ++ spread (drop (suc i) chars) (drop (suc i) values)))
+        (sym known.len_utf8-left.ensures.value)
+
+pub text-spread_levels-loop-left-preserved : needs.text-spread_levels-loop-left-preserved-goal
+text-spread_levels-loop-left-preserved known =
+    known.loop-left.invariant
+    ∙ one_written known.loop-left.out known.borrow-push.new known.from_number-level.result known.loop-left.left known.left.result
+        (spread (drop (suc known.loop-i.i) known.args.chars.now) (drop (suc known.loop-i.i) known.args.levels.now))
+        known.loop-left-test.is known.left.is known.push.ensures.value
+
+pub text-spread_levels-returns : needs.text-spread_levels-returns-goal
+text-spread_levels-returns known =
+    sym
+      (known.loop-i.invariant.1
+      ∙ ap (λ it. known.loop-i.out ++ it)
+          (spread_done known.args.chars.now known.args.levels.now known.loop-i.i (omega only (known.loop-i-test.is, known.len-2.ensures.value)))
+      ∙ append-nil known.loop-i.out)

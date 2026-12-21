@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "conformance_test",
+    deps = [
+        "@rattle//library/std",
+        "//unicode_bidi",
+    ],
+    o3 = True,
+)

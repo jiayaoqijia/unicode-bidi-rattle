@@ -1,0 +1,258 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The units of a sequence, their places, and the levels around it.
+mod Resolving where
+
+use Rattle.unicode_bidi.specs as specs
+from Rattle.unicode_bidi.crate.proofs.Sequences use
+    AllFull, InRuns, all_in, around, chain_ends, chain_goes_on, end_in, first_there, first_with, full, last_there,
+    run_full, same_units, start_at, start_next, unit_in
+from Rattle.unicode_bidi.specs use AllBelow, Kept
+from Rattle.unicode_bidi.specs.Runs use chain, kind_at, level_at
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use AN, EN, ON, class-BidiClass as BidiClass
+from std.Option use none, some
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, map, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The rules keep the number of types
+
+w1_length : (p : BidiClass) (types : List BidiClass) → length (specs.w1 p types) ≡ length types
+unfolding specs.w1
+w1_length _ [] = refl
+w1_length p (t ∷ types) =
+    omega only (w1_length (cond (specs.is_nsm t) (cond (specs.is_initiator p || specs.is_pdi p) ON p) t) types)
+
+w2_length : (p : BidiClass) (types : List BidiClass) → length (specs.w2 p types) ≡ length types
+unfolding specs.w2
+w2_length _ [] = refl
+w2_length p (t ∷ types) = omega only (w2_length (cond (specs.is_strong t) t p) types)
+
+w3_length : (types : List BidiClass) → length (specs.w3 types) ≡ length types
+unfolding specs.w3
+w3_length [] = refl
+w3_length (_ ∷ types) = omega only (w3_length types)
+
+w4_length : (p : BidiClass) (types : List BidiClass) → length (specs.w4 p types) ≡ length types
+unfolding specs.w4
+w4_length _ [] = refl
+w4_length p (t ∷ types) =
+    omega only (w4_length (cond ((specs.is_es t || specs.is_cs t) && specs.is_en p && specs.starts_with specs.is_en types) EN (cond (specs.is_cs t && specs.is_an p && specs.starts_with specs.is_an types) AN t)) types)
+
+w5_length : (p : BidiClass) (types : List BidiClass) → length (specs.w5 p types) ≡ length types
+unfolding specs.w5
+w5_length _ [] = refl
+w5_length p (t ∷ types) =
+    omega only (w5_length (cond (specs.is_et t && (specs.is_en p || specs.reaches_number types)) EN t) types)
+
+w6_length : (types : List BidiClass) → length (specs.w6 types) ≡ length types
+unfolding specs.w6
+w6_length [] = refl
+w6_length (_ ∷ types) = omega only (w6_length types)
+
+w7_length : (p : BidiClass) (types : List BidiClass) → length (specs.w7 p types) ≡ length types
+unfolding specs.w7
+w7_length _ [] = refl
+w7_length p (t ∷ types) = omega only (w7_length (cond (specs.is_strong t) t p) types)
+
+abbrev pub weak : (sos : BidiClass) → List BidiClass → List BidiClass
+weak sos types = specs.w7 sos (specs.w6 (specs.w5 sos (specs.w4 sos (specs.w3 (specs.w2 sos (specs.w1 sos types))))))
+
+pub weak_length : (sos : BidiClass) (types : List BidiClass) → length (weak sos types) ≡ length types
+weak_length sos types =
+    let one = specs.w1 sos types in
+    let two = specs.w2 sos one in
+    let three = specs.w3 two in
+    let four = specs.w4 sos three in
+    let five = specs.w5 sos four in
+    w7_length sos (specs.w6 five) ∙ w6_length five ∙ w5_length sos four ∙ w4_length sos three ∙ w3_length two ∙ w2_length sos one
+    ∙ w1_length sos types
+
+n1_length : (p eos : BidiClass) (types : List BidiClass) → length (specs.n1 p eos types) ≡ length types
+unfolding specs.n1
+n1_length _ _ [] = refl
+n1_length p eos (t ∷ types) =
+    let kept = cond (specs.same_side p (specs.side_after eos types)) p t ∷ specs.n1 p eos types in
+    let strong = t ∷ specs.n1 (specs.side t) eos types in
+    split (specs.is_neutral t) (λ is. ap (λ it. length (cond it kept strong)) is ∙ omega only (n1_length p eos types))
+      (λ is. ap (λ it. length (cond it kept strong)) is ∙ omega only (n1_length (specs.side t) eos types))
+
+n2_length : (e : BidiClass) (types : List BidiClass) → length (specs.n2 e types) ≡ length types
+unfolding specs.n2
+n2_length _ [] = refl
+n2_length e (_ ∷ types) = omega only (n2_length e types)
+
+marks_length : (new : BidiClass) (types : List BidiClass) (text : List ℕ)
+    → length (specs.marks_too new types text) ≡ length types
+unfolding specs.marks_too
+marks_length _ [] _ = refl
+marks_length _ (_ ∷ _) [] = refl
+marks_length new (t ∷ types) (c ∷ text) =
+    split (specs.is_nsm (specs.class_of c))
+      (λ is. ap (λ it. length (cond it (new ∷ specs.marks_too new types text) (t ∷ types))) is ∙ omega only (marks_length new types text))
+      (λ is. ap (λ it. length (cond it (new ∷ specs.marks_too new types text) (t ∷ types))) is)
+
+pub give_length : (new : BidiClass) (place : ℕ) (types : List BidiClass) (text : List ℕ)
+    → length (specs.give new place types text) ≡ length types
+unfolding specs.give
+give_length _ _ [] _ = refl
+give_length _ _ (_ ∷ _) [] = refl
+give_length new zero (_ ∷ types) (_ ∷ text) = omega only (marks_length new types text)
+give_length new (suc place) (_ ∷ types) (_ ∷ text) = omega only (give_length new place types text)
+
+pairs_length : (e sos : BidiClass) (text : List ℕ) (pairs : List (ℕ × ℕ)) (types : List BidiClass)
+    → length (specs.resolve_pairs e sos text pairs types) ≡ length types
+unfolding specs.resolve_pairs specs.resolve_pair
+pairs_length _ _ _ [] _ = refl
+pairs_length e sos text (pair ∷ pairs) types =
+    pairs_length e sos text pairs (specs.resolve_pair e sos text pair types)
+    ∙ one (specs.pair_direction e sos (take pair.0 types) (drop (suc pair.0) (take pair.1 types)))
+  where
+    one : (direction : Option BidiClass)
+        → length (elim direction [ some new ↦ specs.give new pair.1 (specs.give new pair.0 types text) text | none ↦ types ])
+          ≡ length types
+    one none = refl
+    one (some new) = give_length new pair.1 (specs.give new pair.0 types text) text ∙ give_length new pair.0 types text
+
+pub resolved_length : (level : ℕ) (sos eos : BidiClass) (text : List ℕ) (types : List BidiClass)
+    → length (specs.resolve_types level sos eos text types) ≡ length types
+unfolding specs.resolve_types specs.n0
+resolved_length level sos eos text types =
+    let e = specs.direction_of level in
+    let first = weak sos types in
+    let zero_done = specs.n0 e sos text first in
+    n2_length e (specs.n1 sos eos zero_done) ∙ n1_length sos eos zero_done
+    ∙ pairs_length e sos text (specs.bracket_pairs 0 [] [] first text) first ∙ weak_length sos types
+
+-- ---- Places
+
+pub counted : (first count : ℕ) → length (specs.count_from first count) ≡ count
+counted _ zero = refl
+counted first (suc count) = omega only (counted (suc first) count)
+
+count_below : (first count end : ℕ) (rest : List ℕ) → first + count ≤ end → AllBelow end rest
+    → AllBelow end (specs.count_from first count ++ rest)
+count_below _ zero _ _ _ all = all
+count_below first (suc count) end rest fits all =
+    (omega only fits, count_below (suc first) count end rest (omega only fits) all)
+
+pub places_below : (runs : List (List Kept)) (sequence : List ℕ) → InRuns runs sequence
+    → AllBelow (length (specs.all_units runs)) (specs.places_of runs sequence)
+places_below _ [] _ = tt
+places_below runs (k ∷ ks) within =
+    count_below (specs.start_of runs k) (length (specs.run_at runs k)) (length (specs.all_units runs)) (specs.places_of runs ks)
+      (omega only (start_next runs k within.0, end_in runs (suc k) within.0)) (places_below runs ks within.1)
+
+pub places_length : (runs : List (List Kept)) (sequence : List ℕ)
+    → length (specs.places_of runs sequence) ≡ length (specs.units_of runs sequence)
+places_length _ [] = refl
+places_length runs (k ∷ ks) =
+    omega only (
+      length-append (specs.count_from (specs.start_of runs k) (length (specs.run_at runs k))) (specs.places_of runs ks),
+      length-append (specs.run_at runs k) (specs.units_of runs ks), counted (specs.start_of runs k) (length (specs.run_at runs k)),
+      places_length runs ks)
+
+pub put_length : (places new levels : List ℕ) → length (specs.put places new levels) ≡ length levels
+put_length [] _ _ = refl
+put_length (_ ∷ _) [] _ = refl
+put_length (place ∷ places) (level ∷ new) levels =
+    put_length places new (set levels place level) ∙ length-set levels place level
+
+pub last_within : (runs : List (List Kept)) (k : ℕ) (sequence : List ℕ) → k < length runs → InRuns runs sequence
+    → specs.last_run k sequence < length runs
+last_within _ _ [] below _ = below
+last_within runs _ (k ∷ ks) _ within = last_within runs k ks within.0 within.1
+
+-- ---- Around a sequence
+
+pub nothing_at : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → get_elem? list i ≡ None
+nothing_at [] _ _ = refl
+nothing_at (_ ∷ _) zero long = absurd (omega only long)
+nothing_at (_ ∷ list) (suc i) long = nothing_at list i (omega only long)
+
+mod _ (units : List Kept) (para k : ℕ) (below : k < length (specs.level_runs units)) where
+  abbrev runs : List (List Kept)
+  runs = specs.level_runs units
+
+  start : ℕ
+  start = specs.start_of runs k
+
+  run : List Kept
+  run = specs.run_at runs k
+
+  some_unit : 0 < length run
+  unfolding run
+  some_unit = run_full runs k (full units) below
+
+  in_units : (j : ℕ) → j < length run → get_elem? units (start + j) ≡ get_elem? run j
+  unfolding run start
+  in_units j within = ap (λ it. get_elem? it (start + j)) (sym (same_units units)) ∙ unit_in runs k j below within
+
+  pub first_unit : get_elem? units (specs.start_of runs k) ≡ Some (specs.first_of (specs.run_at runs k))
+  unfolding run start
+  first_unit =
+      ap (get_elem? units) {x = start} {y = start + 0} omega ∙ in_units 0 some_unit ∙ first_there run some_unit
+
+  pub last_unit : get_elem? units (specs.start_of runs (suc k) - 1) ≡ Some (specs.last_of (specs.run_at runs k))
+  unfolding run start
+  last_unit =
+      ap (get_elem? units) {x = specs.start_of runs (suc k) - 1} {y = start + (length run - 1)}
+        (omega only (start_next runs k below, some_unit))
+      ∙ in_units (length run - 1) (omega only some_unit) ∙ last_there run some_unit
+
+  pub grows : specs.start_of runs k < specs.start_of runs (suc k)
+  unfolding run start
+  grows = omega only (start_next runs k below, some_unit)
+
+  pub within_units : specs.start_of runs (suc k) ≤ length units
+  within_units = omega only (end_in runs (suc k) below, ap length (same_units units))
+
+pub before_is : (units : List Kept) (para k : ℕ) → k < length (specs.level_runs units)
+    → level_at para (cond (ltb 0 (specs.start_of (specs.level_runs units) k)) (get_elem? units (specs.start_of (specs.level_runs units) k - 1)) None)
+      ≡ specs.level_before para (specs.level_runs units) k
+unfolding specs.level_before
+before_is _ _ zero _ = refl
+before_is units para (suc k) below =
+    let start = specs.start_of (specs.level_runs units) (suc k) in
+    let some_before : ltb 0 start ≡ true = grind only (grows units para k (omega only below)) in
+    ap (λ it. level_at para (cond it (get_elem? units (start - 1)) None)) some_before
+    ∙ ap (level_at para) (last_unit units para k (omega only below))
+
+pub after_is : (units : List Kept) (para k : ℕ) → k < length (specs.level_runs units)
+    → level_at para (cond (specs.is_initiator (kind_at (get_elem? units (specs.start_of (specs.level_runs units) (suc k) - 1)))) None (get_elem? units (specs.start_of (specs.level_runs units) (suc k))))
+      ≡ specs.level_after para (specs.level_runs units) k
+unfolding specs.level_after
+after_is units para k below =
+    let runs = specs.level_runs units in
+    let end = specs.start_of runs (suc k) in
+    let last = specs.last_of (specs.run_at runs k) in
+    let starts = specs.is_initiator (specs.class_of last.char) in
+    ap (λ it. level_at para (cond (specs.is_initiator (kind_at it)) None (get_elem? units end))) (last_unit units para k below)
+    ∙ by_kind starts
+  where
+    beyond : (more : Bool) → ltb (suc k) (length (specs.level_runs units)) ≡ more
+        → level_at para (get_elem? units (specs.start_of (specs.level_runs units) (suc k)))
+          ≡ cond more (specs.first_of (specs.run_at (specs.level_runs units) (suc k))).level para
+    beyond true is = ap (level_at para) (first_unit units para (suc k) (grind only is))
+    beyond false is =
+        ap (level_at para)
+          (nothing_at units (specs.start_of (specs.level_runs units) (suc k))
+            (omega only (all_in (specs.level_runs units) (suc k) (grind only is), ap length (same_units units))))
+
+    by_kind : (starts : Bool)
+        → level_at para (cond starts None (get_elem? units (specs.start_of (specs.level_runs units) (suc k))))
+          ≡ cond starts para (cond (ltb (suc k) (length (specs.level_runs units))) (specs.first_of (specs.run_at (specs.level_runs units) (suc k))).level para)
+    by_kind true = refl
+    by_kind false = beyond (ltb (suc k) (length (specs.level_runs units))) refl

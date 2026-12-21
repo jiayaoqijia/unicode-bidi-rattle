@@ -1,0 +1,222 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Resolving neutral and isolate formatting types (N0 to N2), for the types of one isolating run sequence.
+
+use std::marker::Model;
+
+use crate::class::BidiClass::{self, *};
+use crate::class::{bidi_class, bracket, is_l, is_neutral, is_nsm, is_on};
+use crate::weak::fill;
+
+ghost { from Prim.Native.Nat use suc };
+ghost { from Rattle.unicode_bidi.specs.Laws use PairsBelow, Sorted, StackBelow };
+ghost { from std.List use reverse };
+
+/// BD16 allows this many open brackets.
+const MAX_OPEN: usize = 63;
+
+/// The places of an opening bracket and of its closing bracket.
+#[derive(Clone, Copy)]
+pub(crate) struct Pair {
+    opening: usize,
+    closing: usize,
+}
+
+impl Model for Pair {
+    ghost Value = { ℕ × ℕ };
+    ghost Pair = { λ opening closing. (opening, closing) };
+}
+
+/// An open bracket: what stands for its pair, and its place.
+#[derive(Clone, Copy)]
+struct Open {
+    pair: u32,
+    place: usize,
+}
+
+impl Model for Open {
+    ghost Value = { ℕ × ℕ };
+    ghost Open = { λ pair place. (pair, place) };
+}
+
+/// BD16 for one character, with the open brackets and the pairs so far. This is false if too many brackets are open.
+fn add_bracket(stack: &mut Vec<Open>, found: &mut Vec<Pair>, t: BidiClass, c: char, place: usize) -> bool
+    requires { StackBelow place (reverse stack.old) × Sorted found.old × PairsBelow place found.old }
+    ensures {
+        (types : List types.class-BidiClass) (text : List ℕ)
+          → specs.bracket_pairs place (reverse stack.old) found.old (t ∷ types) (c ∷ text)
+            ≡ cond result (specs.bracket_pairs (suc place) (reverse stack.new) found.new types text) []
+    }
+    ensures keeps {
+        result ≡ true
+          → StackBelow (suc place) (reverse stack.new) × Sorted found.new × PairsBelow (suc place) found.new
+    }
+{
+    if !is_on(t) {
+        return true;
+    }
+    match bracket(c) {
+        None => true,
+        Some((pair, opens)) => {
+            if opens {
+                if stack.len() >= MAX_OPEN {
+                    return false;
+                }
+                stack.push(Open { pair, place });
+                return true;
+            }
+            match unwind(stack, pair) {
+                None => true,
+                Some(opening) => {
+                    insert(found, Pair { opening, closing: place });
+                    true
+                }
+            }
+        }
+    }
+}
+
+/// BD16: the bracket pairs, in the order of the opening brackets.
+fn bracket_pairs(types: &[BidiClass], text: &[char]) -> Vec<Pair>
+    requires { length types.now ≡ length text.now }
+    ensures { result ≡ specs.bracket_pairs 0 [] [] types.now text.now }
+    ensures places { PairsBelow (length types.now) result }
+{
+    let mut stack: Vec<Open> = Vec::new();
+    let mut found: Vec<Pair> = Vec::new();
+    let mut i = 0;
+    while i < types.len() {
+        if !add_bracket(&mut stack, &mut found, types[i], text[i], i) {
+            return Vec::new();
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Drops the brackets down to the last one of this pair, and it too, if there is one. Gives its place.
+fn unwind(stack: &mut Vec<Open>, pair: u32) -> Option<usize>
+    ensures found {
+        elim (specs.unwind pair (reverse stack.old)) [
+          Some opened ↦ (result ≡ Some opened.0) × (reverse stack.new ≡ opened.1)
+        | None ↦ (result ≡ None) × (stack.new ≡ stack.old)
+        ]
+    }
+{
+    let mut i = stack.len();
+    while i > 0 {
+        i -= 1;
+        if stack[i].pair == pair {
+            let place = stack[i].place;
+            stack.truncate(i);
+            return Some(place);
+        }
+    }
+    None
+}
+
+/// Puts a pair in its place in the order of the opening brackets.
+fn insert(found: &mut Vec<Pair>, pair: Pair)
+    requires { Sorted found.old }
+    ensures { found.new ≡ specs.sorted_in pair found.old }
+{
+    let mut i = found.len();
+    while i > 0 && found[i - 1].opening > pair.opening {
+        i -= 1;
+    }
+    found.insert(i, pair);
+}
+
+#[inline(always)]
+fn side(t: BidiClass) -> BidiClass
+    ensures { result ≡ specs.side t }
+{
+    if is_l(t) { L } else { R }
+}
+
+/// N0: the direction of a pair, if it encloses a strong type.
+fn pair_direction(types: &[BidiClass], pair: Pair, e: BidiClass, sos: BidiClass) -> Option<BidiClass>
+    requires { (pair.0 < pair.1) × (pair.1 < length types.now) }
+    ensures {
+        result
+          ≡ specs.pair_direction e sos (take pair.0 types.now) (drop (suc pair.0) (take pair.1 types.now))
+    }
+{
+    let mut is_strong = false;
+    let mut i = pair.opening + 1;
+    while i < pair.closing {
+        let t = types[i];
+        if !is_neutral(t) {
+            if is_l(t) == is_l(e) {
+                return Some(e);
+            }
+            is_strong = true;
+        }
+        i += 1;
+    }
+    if !is_strong {
+        return None;
+    }
+    let mut i = pair.opening;
+    while i > 0 {
+        i -= 1;
+        if !is_neutral(types[i]) {
+            return Some(side(types[i]));
+        }
+    }
+    Some(sos)
+}
+
+/// Gives a bracket its type, and the characters right after it that were NSM before W1.
+fn give(types: &mut Vec<BidiClass>, text: &[char], place: usize, t: BidiClass)
+    requires { (length types.old ≡ length text.now) × (place < length text.now) }
+    ensures { types.new ≡ specs.give t place types.old text.now }
+{
+    types[place] = t;
+    let mut i = place + 1;
+    while i < types.len() && is_nsm(bidi_class(text[i])) {
+        types[i] = t;
+        i += 1;
+    }
+}
+
+pub(crate) fn n0(types: &mut Vec<BidiClass>, text: &[char], e: BidiClass, sos: BidiClass)
+    requires { length types.old ≡ length text.now }
+    ensures { types.new ≡ specs.n0 e sos text.now types.old }
+{
+    let pairs = bracket_pairs(types, text);
+    let mut k = 0;
+    while k < pairs.len() {
+        let pair = pairs[k];
+        if let Some(t) = pair_direction(types, pair, e, sos) {
+            give(types, text, pair.opening, t);
+            give(types, text, pair.closing, t);
+        }
+        k += 1;
+    }
+}
+
+/// N1 and N2.
+pub(crate) fn n1_n2(types: &mut Vec<BidiClass>, e: BidiClass, sos: BidiClass, eos: BidiClass)
+    requires { specs.is_neutral sos ≡ false }
+    ensures { types.new ≡ specs.n2 e (specs.n1 sos eos types.old) }
+{
+    let mut before = sos;
+    let mut i = 0;
+    while i < types.len() {
+        let t = types[i];
+        if !is_neutral(t) {
+            before = side(t);
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while end < types.len() && is_neutral(types[end]) {
+            end += 1;
+        }
+        let after = if end < types.len() { side(types[end]) } else { eos };
+        fill(types, i, end, if is_l(before) == is_l(after) { before } else { e });
+        i = end;
+    }
+}

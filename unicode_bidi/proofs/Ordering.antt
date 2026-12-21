@@ -1,0 +1,601 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Rules L1 and L2: what the definition says of them, in the form in which the code finds it.
+mod Ordering where
+
+use Rattle.unicode_bidi.specs as specs
+use std.List.Perm
+from Rattle.core.specs.Lemmas.Text.Characters use length-encode_all
+from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from Rattle.unicode_bidi.specs use AllBelow, AtMost, count_from
+from Rattle.unicode_bidi.specs.Laws use Blank, highest_of, later, lowest, runs_left
+from Rattle.unicode_bidi.specs.Tables use split
+from Rattle.unicode_bidi.types use class-BidiClass as BidiClass
+from std.Option use none, some
+from std.Path use fun_ext
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_front, at_set, at_set_other, at_set_same, at_take, drop_at, has_some
+from native.List use
+    drop-append, drop-append_of_le, drop-drop, drop-length, drop-set_of_lt, drop_left, drop_of_length-le, elements,
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop, length-map, length-replicate,
+    length-reverse, length-set, length-take_of_le, lengths, replicate, set, take-append-drop, take-append_of_le,
+    take-length, take-set_of_le, take_left, take_of_length-le
+from std.List use Perm, append-nil, append_assoc, map, map-append, reverse, reverse-cons
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- L1
+
+abbrev pub l1_new : (para previous level : ℕ) (t : BidiClass) (types : List BidiClass) → ℕ
+l1_new para previous level t types =
+    cond (specs.is_break t || (specs.is_blank t && specs.ends_blank types)) para (cond (specs.is_removed t) previous level)
+
+l1_step : (para previous level : ℕ) (t : BidiClass) (types : List BidiClass) (levels : List ℕ)
+    → specs.l1 para previous (t ∷ types) (level ∷ levels)
+      ≡ l1_new para previous level t types ∷ specs.l1 para (l1_new para previous level t types) types levels
+unfolding specs.l1
+l1_step _ _ _ _ _ _ = refl
+
+blank_breaks : (t : BidiClass) → specs.is_blank t ≡ true → specs.is_break t ≡ false
+unfolding specs.is_blank specs.is_break specs.is_removed
+blank_breaks t is = grind_qf
+
+blank_removed : (t : BidiClass) → specs.is_blank t ≡ false → specs.is_removed t ≡ false
+unfolding specs.is_blank specs.is_removed
+blank_removed t is = grind_qf
+
+-- One step of L1, for a new level that the code found.
+pub l1_goes_on : (para previous level new : ℕ) (t : BidiClass) (all types : List BidiClass) (levels : List ℕ) (i : ℕ)
+    → drop i all ≡ t ∷ types → new ≡ l1_new para previous level t types
+    → specs.l1 para previous (drop i all) (level ∷ levels) ≡ new ∷ specs.l1 para new types levels
+l1_goes_on para previous level new t all types levels i left new_is =
+    ap (λ it. specs.l1 para previous it (level ∷ levels)) left ∙ l1_step para previous level t types levels
+    ∙ ap (λ it. it ∷ specs.l1 para it types levels) (sym new_is)
+
+pub at_break : (para previous level : ℕ) (t : BidiClass) (types : List BidiClass) → specs.is_break t ≡ true
+    → para ≡ l1_new para previous level t types
+at_break para previous level t types is =
+    sym (ap (λ it. cond (it || (specs.is_blank t && specs.ends_blank types)) para (cond (specs.is_removed t) previous level)) is)
+
+-- A character that is neither a separator nor blank keeps its level.
+pub at_other : (para previous level : ℕ) (t : BidiClass) (types : List BidiClass) → specs.is_break t ≡ false
+    → specs.is_blank t ≡ false → level ≡ l1_new para previous level t types
+at_other para previous level t types isn't solid =
+    sym
+      (ap (λ it. cond (it || (specs.is_blank t && specs.ends_blank types)) para (cond (specs.is_removed t) previous level)) isn't
+      ∙ ap (λ it. cond (it && specs.ends_blank types) para (cond (specs.is_removed t) previous level)) solid
+      ∙ ap (λ it. cond it previous level) (not_removed t solid))
+  where
+    not_removed : (t : BidiClass) → specs.is_blank t ≡ false → specs.is_removed t ≡ false
+    not_removed t solid = blank_removed t solid
+
+pub at_blank : (para previous level : ℕ) (t : BidiClass) (types : List BidiClass) (resets : Bool) → specs.is_blank t ≡ true
+    → resets ≡ specs.ends_blank types
+    → cond resets para (cond (specs.is_removed t) previous level) ≡ l1_new para previous level t types
+at_blank para previous level t types resets is resets_is =
+    ap (λ it. cond it para (cond (specs.is_removed t) previous level)) resets_is
+    ∙ sym
+        (ap (λ it. cond (it || (specs.is_blank t && specs.ends_blank types)) para (cond (specs.is_removed t) previous level)) (blank_breaks t is)
+        ∙ ap (λ it. cond (it && specs.ends_blank types) para (cond (specs.is_removed t) previous level)) is)
+
+pub at_dropped : {A : Type 0} (list : List A) (n k : ℕ) → get_elem? (drop n list) k ≡ get_elem? list (n + k)
+at_dropped list zero k = ap (get_elem? list) {x = k} {y = 0 + k} omega
+at_dropped [] (suc _) _ = refl
+at_dropped (a ∷ list) (suc n) k =
+    at_dropped list n k ∙ ap (get_elem? (a ∷ list)) {x = suc (n + k)} {y = suc n + k} omega
+
+pub blank_more : (count : ℕ) (types : List BidiClass) {t : BidiClass} → Blank count types → get_elem? types count ≡ Some t
+    → specs.is_blank t ≡ true → Blank (suc count) types
+blank_more _ [] _ found _ = absurd (grind only found)
+blank_more zero (s ∷ _) {t = t} _ found is = let same : s ≡ t = grind only found in (ap specs.is_blank same ∙ is, tt)
+blank_more (suc count) (_ ∷ types) all found is = (all.0, blank_more count types all.1 found is)
+
+ends_step : (t : BidiClass) (types : List BidiClass) → specs.is_blank t ≡ true
+    → specs.ends_blank (t ∷ types) ≡ specs.ends_blank types
+unfolding specs.ends_blank
+ends_step t types is =
+    ap (λ it. it || (specs.is_blank t && specs.ends_blank types)) (blank_breaks t is) ∙ ap (λ it. it && specs.ends_blank types) is
+
+-- Blanks don't change whether only blanks come before the next separator.
+pub ends_after : (count : ℕ) (types : List BidiClass) → Blank count types
+    → specs.ends_blank types ≡ specs.ends_blank (drop count types)
+ends_after zero _ _ = refl
+ends_after (suc _) [] all = absurd all
+ends_after (suc count) (t ∷ types) all = ends_step t types all.0 ∙ ends_after count types all.1
+
+pub ends_there : (types : List BidiClass) → specs.ends_blank [] ≡ true
+unfolding specs.ends_blank
+ends_there _ = refl
+
+pub ends_at : (t : BidiClass) (types : List BidiClass) → specs.is_blank t ≡ false
+    → specs.ends_blank (t ∷ types) ≡ specs.is_break t
+unfolding specs.ends_blank
+ends_at t types solid =
+    ap (λ it. specs.is_break t || (it && specs.ends_blank types)) solid
+    ∙ split (specs.is_break t) (λ is. ap (λ it. it || false) is ∙ sym is) (λ is. ap (λ it. it || false) is ∙ sym is)
+
+pub l1_length : (para previous : ℕ) (types : List BidiClass) (levels : List ℕ) → length types ≡ length levels
+    → length (specs.l1 para previous types levels) ≡ length levels
+unfolding specs.l1
+l1_length _ _ [] _ _ = refl
+l1_length _ _ (_ ∷ _) [] same = absurd (omega only same)
+l1_length para previous (t ∷ types) (level ∷ levels) same =
+    omega only (l1_length para (l1_new para previous level t types) types levels (omega only same))
+
+-- A line without an odd level has none after L1 either, if the paragraph has an even level.
+pub l1_even : (para previous : ℕ) (types : List BidiClass) (levels : List ℕ) → specs.is_odd para ≡ false → specs.is_odd previous ≡ false
+    → specs.any_odd levels ≡ false → specs.any_odd (specs.l1 para previous types levels) ≡ false
+unfolding specs.l1
+l1_even _ _ [] _ _ _ even = even
+l1_even _ _ (_ ∷ _) [] _ _ _ = refl
+l1_even para previous (t ∷ types) (level ∷ levels) low before even =
+    let here : specs.is_odd level ≡ false = first (specs.is_odd level) (specs.any_odd levels) even in
+    let rest : specs.any_odd levels ≡ false = second (specs.is_odd level) (specs.any_odd levels) even in
+    let new : specs.is_odd (l1_new para previous level t types) ≡ false =
+      either (specs.is_break t || (specs.is_blank t && specs.ends_blank types)) para (cond (specs.is_removed t) previous level) low
+        (either (specs.is_removed t) previous level before here) in
+    ap (λ it. it || specs.any_odd (specs.l1 para (l1_new para previous level t types) types levels)) new
+    ∙ l1_even para (l1_new para previous level t types) types levels low new rest
+  where
+    first : (a b : Bool) → (a || b) ≡ false → a ≡ false
+    first a b is = grind_qf only is
+    second : (a b : Bool) → (a || b) ≡ false → b ≡ false
+    second a b is = grind_qf only is
+    either : (test : Bool) (a b : ℕ) → specs.is_odd a ≡ false → specs.is_odd b ≡ false → specs.is_odd (cond test a b) ≡ false
+    either true _ _ is _ = is
+    either false _ _ _ is = is
+
+pub l1_nothing : (para previous : ℕ) → specs.l1 para previous [] [] ≡ []
+unfolding specs.l1
+l1_nothing _ _ = refl
+
+-- ---- One pass of L2
+
+middle : {A : Type 0} (a : A) (front rest : List A) → Perm (front ++ a ∷ rest) (a ∷ (front ++ rest))
+middle a [] rest = Perm.refl (a ∷ rest)
+middle a (b ∷ front) rest = Perm.trans (Perm.cons b (middle a front rest)) (Perm.swap a b (front ++ rest))
+
+mod _ {A : Type 0} (level : A → ℕ) (least : ℕ) where
+  abbrev pass : List A → List A → List A
+  pass held list = specs.reverse_from level least held list
+
+  pub pass_below : (a : A) (rest : List A) → level a < least → pass [] (a ∷ rest) ≡ a ∷ pass [] rest
+  unfolding specs.reverse_from
+  pass_below a rest low =
+      let is : leb least (level a) ≡ false = grind only low in
+      ap (λ it. cond it (specs.reverse_from level least [ a ] rest) (a ∷ specs.reverse_from level least [] rest)) is
+
+  pub pass_holds : (held : List A) (a : A) (rest : List A) → least ≤ level a → pass held (a ∷ rest) ≡ pass (a ∷ held) rest
+  unfolding specs.reverse_from
+  pass_holds held a rest high =
+      let is : leb least (level a) ≡ true = grind only high in
+      ap (λ it. cond it (specs.reverse_from level least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from level least [] rest)) is
+
+  pub pass_ends : (held : List A) → pass held [] ≡ held
+  unfolding specs.reverse_from
+  pass_ends _ = refl
+
+  pub pass_stops : (held : List A) (a : A) (rest : List A) → level a < least → pass held (a ∷ rest) ≡ held ++ pass [] (a ∷ rest)
+  unfolding specs.reverse_from
+  pass_stops held a rest low =
+      let is : leb least (level a) ≡ false = grind only low in
+      ap (λ it. cond it (specs.reverse_from level least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from level least [] rest)) is
+      ∙ ap (λ it. held ++ it) (sym (ap (λ it. cond it (specs.reverse_from level least [ a ] rest) (a ∷ specs.reverse_from level least [] rest)) is))
+
+  -- It only moves things.
+  pub pass_permutes : (held list : List A) → Perm (held ++ list) (pass held list)
+  unfolding specs.reverse_from
+  pass_permutes held [] = subst (λ it. Perm it held) (sym (append-nil held)) (Perm.refl held)
+  pass_permutes held (a ∷ rest) =
+      split (leb least (level a))
+        (λ is.
+          subst (λ it. Perm (held ++ a ∷ rest) (cond it (specs.reverse_from level least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from level least [] rest))) (sym is)
+            (Perm.trans (middle a held rest) (pass_permutes (a ∷ held) rest)))
+        (λ is.
+          subst (λ it. Perm (held ++ a ∷ rest) (cond it (specs.reverse_from level least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from level least [] rest))) (sym is)
+            (Perm.append_left held (Perm.cons a (pass_permutes [] rest))))
+
+below_joined : (end : ℕ) (xs ys : List ℕ) → AllBelow end xs → AllBelow end ys → AllBelow end (xs ++ ys)
+below_joined _ [] _ _ all = all
+below_joined end (_ ∷ xs) ys all more = (all.0, below_joined end xs ys all.1 more)
+
+pub pass_keeps : (level : ℕ → ℕ) (least end : ℕ) (held list : List ℕ) → AllBelow end held → AllBelow end list
+    → AllBelow end (specs.reverse_from level least held list)
+unfolding specs.reverse_from
+pass_keeps _ _ _ _ [] holds _ = holds
+pass_keeps level least end held (a ∷ rest) holds all =
+    split (leb least (level a))
+      (λ is.
+        subst (λ it. AllBelow end (cond it (specs.reverse_from level least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from level least [] rest))) (sym is)
+          (pass_keeps level least end (a ∷ held) rest (all.0, holds) all.1))
+      (λ is.
+        subst (λ it. AllBelow end (cond it (specs.reverse_from level least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from level least [] rest))) (sym is)
+          (below_joined end held (a ∷ specs.reverse_from level least [] rest) holds (all.0, pass_keeps level least end [] rest tt all.1)))
+
+pub below_at : (end : ℕ) (list : List ℕ) (i : ℕ) {place : ℕ} → AllBelow end list → get_elem? list i ≡ Some place → place < end
+below_at _ [] _ _ found = absurd (grind only found)
+below_at end (_ ∷ _) zero all found = grind only (all.0, found)
+below_at end (_ ∷ list) (suc i) all found = below_at end list i all.1 found
+
+pub places_below : (first count end : ℕ) → first + count ≤ end → AllBelow end (count_from first count)
+places_below _ zero _ _ = tt
+places_below first (suc count) end fits = (omega only fits, places_below (suc first) count end (omega only fits))
+
+pub passes_step : {A : Type 0} (level : A → ℕ) (count high : ℕ) (list : List A)
+    → specs.reverse_levels level (suc count) high list
+      ≡ specs.reverse_levels level count (high - 1) (specs.reverse_from level high [] list)
+unfolding specs.reverse_levels
+passes_step _ _ _ _ = refl
+
+pub passes_done : {A : Type 0} (level : A → ℕ) (high : ℕ) (list : List A) → specs.reverse_levels level 0 high list ≡ list
+unfolding specs.reverse_levels
+passes_done _ _ _ = refl
+
+-- ---- L2 goes by the levels alone
+
+mod _ {A B : Type 0} (f : A → B) (level : B → ℕ) where
+  abbrev through : A → ℕ
+  through a = level (f a)
+
+  pass_map : (least : ℕ) (held list : List A)
+      → specs.reverse_from level least (map f held) (map f list) ≡ map f (specs.reverse_from through least held list)
+  unfolding specs.reverse_from
+  pass_map _ _ [] = refl
+  pass_map least held (a ∷ rest) =
+      split (leb least (level (f a)))
+        (λ is.
+          ap (λ it. cond it (specs.reverse_from level least (f a ∷ map f held) (map f rest)) (map f held ++ f a ∷ specs.reverse_from level least [] (map f rest))) is
+          ∙ pass_map least (a ∷ held) rest
+          ∙ sym (ap (λ it. map f (cond it (specs.reverse_from through least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from through least [] rest))) is))
+        (λ is.
+          ap (λ it. cond it (specs.reverse_from level least (f a ∷ map f held) (map f rest)) (map f held ++ f a ∷ specs.reverse_from level least [] (map f rest))) is
+          ∙ ap (λ it. map f held ++ f a ∷ it) (pass_map least [] rest)
+          ∙ sym (map-append f held (a ∷ specs.reverse_from through least [] rest))
+          ∙ sym (ap (λ it. map f (cond it (specs.reverse_from through least (a ∷ held) rest) (held ++ a ∷ specs.reverse_from through least [] rest))) is))
+
+  passes_map : (count high : ℕ) (list : List A)
+      → specs.reverse_levels level count high (map f list) ≡ map f (specs.reverse_levels through count high list)
+  unfolding specs.reverse_levels
+  passes_map zero _ _ = refl
+  passes_map (suc count) high list =
+      ap (specs.reverse_levels level count (high - 1)) (pass_map high [] list)
+      ∙ passes_map count (high - 1) (specs.reverse_from through high [] list)
+
+  highest_map : (list : List A) → specs.highest level (map f list) ≡ specs.highest through list
+  highest_map [] = refl
+  highest_map (a ∷ rest) = ap (specs.higher (level (f a))) (highest_map rest)
+
+  lowest_map : (list : List A) → specs.lowest_odd level (map f list) ≡ specs.lowest_odd through list
+  lowest_map [] = refl
+  lowest_map (a ∷ rest) =
+      ap (λ it. cond (specs.is_odd (level (f a))) (some (elim it [ some low ↦ cond (ltb low (level (f a))) low (level (f a)) | none ↦ level (f a) ])) it)
+        (lowest_map rest)
+
+  pub l2_map : (list : List A) → specs.l2 level (map f list) ≡ map f (specs.l2 through list)
+  unfolding specs.l2
+  l2_map list =
+      ap (λ it. elim it [ none ↦ map f list | some low ↦ specs.reverse_levels level (suc (specs.highest level (map f list)) - low) (specs.highest level (map f list)) (map f list) ]) (lowest_map list)
+      ∙ ap (λ it. elim (specs.lowest_odd through list) [ none ↦ map f list | some low ↦ specs.reverse_levels level (suc it - low) it (map f list) ]) (highest_map list)
+      ∙ by_low (specs.lowest_odd through list)
+    where
+      by_low : (low : Option ℕ)
+          → elim low [ none ↦ map f list | some low ↦ specs.reverse_levels level (suc (specs.highest through list) - low) (specs.highest through list) (map f list) ]
+            ≡ map f (elim low [ none ↦ list | some low ↦ specs.reverse_levels through (suc (specs.highest through list) - low) (specs.highest through list) list ])
+      by_low none = refl
+      by_low (some low) = passes_map (suc (specs.highest through list) - low) (specs.highest through list) list
+
+-- ---- Places instead of things
+
+mod _ {A : Type 0} (otherwise : A) where
+  shifted : (a : A) (list : List A) (i n : ℕ)
+      → map (λ k. get_or (a ∷ list) k otherwise) (count_from (suc i) n) ≡ map (λ k. get_or list k otherwise) (count_from i n)
+  shifted _ _ _ zero = refl
+  shifted a list i (suc n) = ap (λ it. get_or list i otherwise ∷ it) (shifted a list (suc i) n)
+
+  pub by_places : (list : List A) → map (λ k. get_or list k otherwise) (count_from 0 (length list)) ≡ list
+  by_places [] = refl
+  by_places (a ∷ list) = ap (λ it. a ∷ it) (shifted a list 0 (length list) ∙ by_places list)
+
+  pub get_mapped : {B : Type 0} (f : A → B) (list : List A) (k : ℕ) → get_or (map f list) k (f otherwise) ≡ f (get_or list k otherwise)
+  get_mapped _ [] _ = refl
+  get_mapped _ (_ ∷ _) zero = refl
+  get_mapped f (_ ∷ list) (suc k) = get_mapped f list k
+
+  -- L2 for things, from the visual order of their levels.
+  pub l2_places : (level : A → ℕ) → level otherwise ≡ 0 → (list : List A)
+      → specs.l2 level list ≡ map (λ k. get_or list k otherwise) (specs.visual_order (map level list))
+  unfolding specs.visual_order
+  l2_places level nothing list =
+      ap (specs.l2 level) (sym (by_places list)) ∙ l2_map (λ k. get_or list k otherwise) level (count_from 0 (length list))
+      ∙ ap (λ it. map (λ k. get_or list k otherwise) (specs.l2 it (count_from 0 (length list))))
+          (fun_ext λ k. sym (ap (get_or (map level list) k) (sym nothing) ∙ get_mapped level list k))
+      ∙ ap (λ it. map (λ k. get_or list k otherwise) (specs.l2 (λ k. get_or (map level list) k 0) (count_from 0 it))) (sym (length-map list level))
+
+-- ---- The highest level and the lowest odd one
+
+highest_is : {A : Type 0} (level : A → ℕ) (list : List A) → specs.highest level list ≡ highest_of (map level list)
+highest_is _ [] = refl
+highest_is level (a ∷ list) = ap (specs.higher (level a)) (highest_is level list)
+
+abbrev or_none : Option ℕ → ℕ
+or_none none = 255
+or_none (some low) = low
+
+lowest_is : {A : Type 0} (level : A → ℕ) (list : List A) → AtMost 126 (map level list)
+    → lowest (map level list) ≡ or_none (specs.lowest_odd level list)
+lowest_is _ [] _ = refl
+lowest_is level (a ∷ list) low =
+    let first = level a in
+    ap (λ it. cond (specs.is_odd first) (cond (ltb first it) first it) it) (lowest_is level list low.1)
+    ∙ split (specs.is_odd first)
+        (λ is.
+          ap (λ it. cond it (cond (ltb first (or_none (specs.lowest_odd level list))) first (or_none (specs.lowest_odd level list))) (or_none (specs.lowest_odd level list))) is
+          ∙ least first (specs.lowest_odd level list) low.0
+          ∙ sym (ap (λ it. or_none (cond it (some (elim (specs.lowest_odd level list) [ some low ↦ cond (ltb low first) low first | none ↦ first ])) (specs.lowest_odd level list))) is))
+        (λ is.
+          ap (λ it. cond it (cond (ltb first (or_none (specs.lowest_odd level list))) first (or_none (specs.lowest_odd level list))) (or_none (specs.lowest_odd level list))) is
+          ∙ sym (ap (λ it. or_none (cond it (some (elim (specs.lowest_odd level list) [ some low ↦ cond (ltb low first) low first | none ↦ first ])) (specs.lowest_odd level list))) is))
+  where
+    least : (first : ℕ) (rest : Option ℕ) → first ≤ 126
+        → cond (ltb first (or_none rest)) first (or_none rest) ≡ elim rest [ some low ↦ cond (ltb low first) low first | none ↦ first ]
+    least first none low = grind only low
+    least first (some low) _ = grind
+
+at_most_highest : (levels : List ℕ) → AtMost 126 levels → highest_of levels ≤ 126
+at_most_highest [] _ = omega
+at_most_highest (level ∷ levels) low = higher_low level (highest_of levels) low.0 (at_most_highest levels low.1)
+  where
+    higher_low : (a b : ℕ) → a ≤ 126 → b ≤ 126 → specs.higher a b ≤ 126
+    higher_low a b low low' = split (ltb a b) (λ is. subst (λ it. cond it b a ≤ 126) (sym is) low') (λ is. subst (λ it. cond it b a ≤ 126) (sym is) low)
+
+pub order_is : (levels : List ℕ) → AtMost 126 levels
+    → specs.visual_order levels
+      ≡ specs.reverse_levels (λ place. get_or levels place 0) (suc (highest_of levels) - lowest levels) (highest_of levels) (count_from 0 (length levels))
+unfolding specs.visual_order specs.l2
+order_is levels low =
+    let level = λ (place : ℕ). get_or levels place 0 in
+    let places = count_from 0 (length levels) in
+    let all = by_places 0 levels in
+    let high_is = highest_is level places ∙ ap highest_of all in
+    let low_is = lowest_is level places (subst (AtMost 126) (sym all) low) in
+    ap (λ it. elim (specs.lowest_odd level places) [ none ↦ places | some low ↦ specs.reverse_levels level (suc it - low) it places ]) high_is
+    ∙ by_low (specs.lowest_odd level places) (sym low_is ∙ ap lowest all) (highest_low levels low)
+  where
+    highest_low : (levels : List ℕ) → AtMost 126 levels → highest_of levels ≤ 126
+    highest_low levels low = at_most_highest levels low
+
+    by_low : (found : Option ℕ) → or_none found ≡ lowest levels → highest_of levels ≤ 126
+        → elim found [ none ↦ count_from 0 (length levels) | some low ↦ specs.reverse_levels (λ place. get_or levels place 0) (suc (highest_of levels) - low) (highest_of levels) (count_from 0 (length levels)) ]
+          ≡ specs.reverse_levels (λ place. get_or levels place 0) (suc (highest_of levels) - lowest levels) (highest_of levels) (count_from 0 (length levels))
+    by_low none is high =
+        sym (ap (λ it. specs.reverse_levels (λ place. get_or levels place 0) it (highest_of levels) (count_from 0 (length levels))) (omega only (is, high))
+          ∙ passes_done (λ place. get_or levels place 0) (highest_of levels) (count_from 0 (length levels)))
+    by_low (some low) is _ =
+        ap (λ it. specs.reverse_levels (λ place. get_or levels place 0) (suc (highest_of levels) - it) (highest_of levels) (count_from 0 (length levels))) is
+
+no_lowest : {A : Type 0} (level : A → ℕ) (list : List A) → specs.any_odd (map level list) ≡ false → specs.lowest_odd level list ≡ none
+no_lowest _ [] _ = refl
+no_lowest level (a ∷ list) even =
+    split (specs.is_odd (level a))
+      (λ is. absurd (let clash : true ≡ false = sym (ap (λ it. it || specs.any_odd (map level list)) is) ∙ even in grind only clash))
+      (λ is.
+        let rest = sym (ap (λ it. it || specs.any_odd (map level list)) is) ∙ even in
+        ap (λ it. cond it (some (elim (specs.lowest_odd level list) [ some low ↦ cond (ltb low (level a)) low (level a) | none ↦ level a ])) (specs.lowest_odd level list)) is
+        ∙ no_lowest level list rest)
+
+-- Without an odd level, nothing moves.
+pub no_odd : {A : Type 0} (level : A → ℕ) (list : List A) → specs.any_odd (map level list) ≡ false → specs.l2 level list ≡ list
+unfolding specs.l2
+no_odd level list even =
+    ap (λ it. elim it [ none ↦ list | some low ↦ specs.reverse_levels level (suc (specs.highest level list) - low) (specs.highest level list) list ])
+      (none_odd level list even)
+  where
+    none_odd : {A : Type 0} (level : A → ℕ) (list : List A) → specs.any_odd (map level list) ≡ false → specs.lowest_odd level list ≡ none
+    none_odd level list even = no_lowest level list even
+
+-- ---- Runs of one level
+
+abbrev pub Run : Type 0
+Run = ℕ × ℕ × ℕ
+
+runs_start : (place v : ℕ) (levels : List ℕ) → (end : ℕ) × (rest : List Run) × (specs.runs_from place (v ∷ levels) ≡ (place, end, v) ∷ rest)
+unfolding specs.runs_from
+runs_start place v levels = joined (specs.runs_from (suc place) levels)
+  where
+    joined : (runs : List Run) → (end : ℕ) × (rest : List Run) × (specs.longer place v runs ≡ (place, end, v) ∷ rest)
+    joined [] = (suc place, [], refl)
+    joined (run ∷ runs) =
+        split (eqb v run.2)
+          (λ is. (run.1, runs, ap (λ it. cond it ((place, run.1, v) ∷ runs) ((place, suc place, v) ∷ run ∷ runs)) is))
+          (λ is. (suc place, run ∷ runs, ap (λ it. cond it ((place, run.1, v) ∷ runs) ((place, suc place, v) ∷ run ∷ runs)) is))
+
+pub same_level : (place u v : ℕ) (levels : List ℕ) → u ≡ v
+    → later (specs.runs_from place (u ∷ v ∷ levels)) ≡ later (specs.runs_from (suc place) (v ∷ levels))
+unfolding specs.runs_from
+same_level place u v levels same =
+    let (end, rest, is) = runs_start (suc place) v levels in
+    let equal : eqb u v ≡ true = grind only same in
+    ap (λ it. later (specs.longer place u it)) is
+    ∙ ap (λ it. later (cond it ((place, end, u) ∷ rest) ((place, suc place, u) ∷ (suc place, end, v) ∷ rest))) equal ∙ sym (ap later is)
+
+pub other_level : (place u v : ℕ) (levels : List ℕ) → (u ≡ v → ⊥)
+    → later (specs.runs_from place (u ∷ v ∷ levels)) ≡ specs.runs_from (suc place) (v ∷ levels)
+unfolding specs.runs_from
+other_level place u v levels other =
+    let (end, rest, is) = runs_start (suc place) v levels in
+    let differ : eqb u v ≡ false = grind only other in
+    ap (λ it. later (specs.longer place u it)) is
+    ∙ ap (λ it. later (cond it ((place, end, u) ∷ rest) ((place, suc place, u) ∷ (suc place, end, v) ∷ rest))) differ ∙ sym is
+
+pub first_run : (place v : ℕ) (levels : List ℕ)
+    → (run : Run) × (run.0 ≡ place) × (run.2 ≡ v) × (specs.runs_from place (v ∷ levels) ≡ run ∷ later (specs.runs_from place (v ∷ levels)))
+first_run place v levels =
+    let (end, rest, is) = runs_start place v levels in
+    ((place, end, v), refl, refl, is ∙ ap (λ it. (place, end, v) ∷ later it) (sym is))
+
+-- At the end of the line no run is left.
+pub none_left : (first end : ℕ) (levels : List ℕ) → first ≤ end → length levels ≡ end → runs_left first end levels ≡ []
+unfolding specs.runs_from
+none_left first end levels order long =
+    split (ltb first end)
+      (λ less.
+        let last = has_some levels (end - 1) (grind only (less, long)) in
+        let one : drop (end - 1) levels ≡ [ last.0 ] =
+          drop_at levels (end - 1) last.1 ∙ ap (λ it. last.0 ∷ it) (drop_of_length-le levels {i = suc (end - 1)} (omega only long)) in
+        ap (λ it. cond it (later (specs.runs_from (end - 1) (drop (end - 1) levels))) (specs.runs_from end (drop end levels))) less
+        ∙ ap (λ it. later (specs.runs_from (end - 1) it)) one)
+      (λ over.
+        ap (λ it. cond it (later (specs.runs_from (end - 1) (drop (end - 1) levels))) (specs.runs_from end (drop end levels))) over
+        ∙ ap (specs.runs_from end) (drop_of_length-le levels {i = end} (omega only long)))
+
+abbrev pub Linked : ℕ → List Run → Type 0
+Linked _ [] = ⊤
+Linked end (run ∷ []) = run.1 ≡ end
+Linked end (run ∷ next ∷ runs) = (run.1 ≡ next.0) × Linked end (next ∷ runs)
+
+pub linked : (place : ℕ) (levels : List ℕ) → Linked (place + length levels) (specs.runs_from place levels)
+unfolding specs.runs_from
+linked _ [] = tt
+linked place (v ∷ []) = omega
+linked place (u ∷ v ∷ levels) =
+    let (end, rest, is) = runs_start (suc place) v levels in
+    let before = subst (Linked (suc place + length (v ∷ levels))) is (linked (suc place) (v ∷ levels)) in
+    let total : suc place + length (v ∷ levels) ≡ place + length (u ∷ v ∷ levels) = omega in
+    subst (λ it. Linked (place + length (u ∷ v ∷ levels)) (specs.longer place u it)) (sym is)
+      (split (eqb u v)
+        (λ same.
+          subst (λ it. Linked (place + length (u ∷ v ∷ levels)) (cond it ((place, end, u) ∷ rest) ((place, suc place, u) ∷ (suc place, end, v) ∷ rest))) (sym same)
+            (other_front (place + length (u ∷ v ∷ levels)) (suc place, end, v) (place, end, u) rest refl (subst (λ it. Linked it ((suc place, end, v) ∷ rest)) total before)))
+        (λ other.
+          subst (λ it. Linked (place + length (u ∷ v ∷ levels)) (cond it ((place, end, u) ∷ rest) ((place, suc place, u) ∷ (suc place, end, v) ∷ rest))) (sym other)
+            (refl, subst (λ it. Linked it ((suc place, end, v) ∷ rest)) total before)))
+  where
+    other_front : (end : ℕ) (run new : Run) (rest : List Run) → new.1 ≡ run.1 → Linked end (run ∷ rest) → Linked end (new ∷ rest)
+    other_front _ _ _ [] same is = same ∙ is
+    other_front _ _ _ (_ ∷ _) same is = (same ∙ is.0, is.1)
+
+pub ends_with : (end : ℕ) (runs : List Run) (k : ℕ) → Linked end runs → k < length runs
+    → (suc k < length runs → (get_or runs k (0, 0, 0)).1 ≡ (get_or runs (suc k) (0, 0, 0)).0)
+      × (length runs ≤ suc k → (get_or runs k (0, 0, 0)).1 ≡ end)
+ends_with _ [] _ _ below = absurd (omega only below)
+ends_with _ (_ ∷ []) zero is _ = (λ more. absurd (omega only more), λ _. is)
+ends_with _ (_ ∷ []) (suc _) _ below = absurd (omega only below)
+ends_with _ (_ ∷ _ ∷ _) zero is _ = (λ _. is.0, λ long. absurd (omega only long))
+ends_with end (_ ∷ next ∷ runs) (suc k) is below =
+    let rest = ends_with end (next ∷ runs) k is.1 (omega only below) in
+    (λ more. rest.0 (omega only more), λ long. rest.1 (omega only long))
+
+-- ---- Characters with their levels
+
+pub paired_length : (text levels : List ℕ) → length levels ≡ length text → length (specs.paired text levels) ≡ length text
+paired_length [] _ _ = refl
+paired_length (_ ∷ _) [] same = absurd (omega only same)
+paired_length (_ ∷ text) (_ ∷ levels) same = omega only (paired_length text levels (omega only same))
+
+pub paired_chars : (text levels : List ℕ) → length levels ≡ length text → map (λ it. it.0) (specs.paired text levels) ≡ text
+paired_chars [] _ _ = refl
+paired_chars (_ ∷ _) [] same = absurd (omega only same)
+paired_chars (c ∷ text) (_ ∷ levels) same = ap (λ it. c ∷ it) (paired_chars text levels (omega only same))
+
+pub paired_levels : (text levels : List ℕ) → length levels ≡ length text → map (λ it. it.1) (specs.paired text levels) ≡ levels
+paired_levels [] [] _ = refl
+paired_levels [] (_ ∷ _) same = absurd (omega only same)
+paired_levels (_ ∷ _) [] same = absurd (omega only same)
+paired_levels (_ ∷ text) (level ∷ levels) same = ap (λ it. level ∷ it) (paired_levels text levels (omega only same))
+
+pub map_twice : {A B C : Type 0} (f : B → C) (g : A → B) (list : List A) → map f (map g list) ≡ map (λ a. f (g a)) list
+map_twice _ _ [] = refl
+map_twice f g (a ∷ list) = ap (λ it. f (g a) ∷ it) (map_twice f g list)
+
+-- The characters in visual order, from the visual order of the levels.
+pub reordered_is : (text levels : List ℕ) → length levels ≡ length text
+    → specs.reordered (specs.paired text levels) ≡ map (λ k. get_or text k 0) (specs.visual_order levels)
+unfolding specs.reordered
+reordered_is text levels same =
+    let line = specs.paired text levels in
+    ap (map (λ it. it.0)) (l2_places (0, 0) (λ it. it.1) refl line)
+    ∙ map_twice (λ it. it.0) (λ k. get_or line k (0, 0)) (specs.visual_order (map (λ it. it.1) line))
+    ∙ ap (λ it. map it (specs.visual_order (map (λ it. it.1) line))) (fun_ext λ k. sym (get_mapped (0, 0) (λ it. it.0) line k))
+    ∙ ap (λ it. map (λ k. get_or it k 0) (specs.visual_order (map (λ it. it.1) line))) (paired_chars text levels same)
+    ∙ ap (λ it. map (λ k. get_or text k 0) (specs.visual_order it)) (paired_levels text levels same)
+
+pub reordered_even : (text levels : List ℕ) → length levels ≡ length text → specs.any_odd levels ≡ false
+    → specs.reordered (specs.paired text levels) ≡ text
+unfolding specs.reordered
+reordered_even text levels same even =
+    ap (map (λ it. it.0)) (no_odd (λ it. it.1) (specs.paired text levels) (ap specs.any_odd (paired_levels text levels same) ∙ even))
+    ∙ paired_chars text levels same
+
+-- L2 leaves out nothing, and adds nothing.
+passes_permute : {A : Type 0} (level : A → ℕ) (count high : ℕ) (list : List A) → Perm list (specs.reverse_levels level count high list)
+unfolding specs.reverse_levels
+passes_permute _ zero _ list = Perm.refl list
+passes_permute level (suc count) high list =
+    Perm.trans (pass_permutes level high [] list) (passes_permute level count (high - 1) (specs.reverse_from level high [] list))
+
+l2_permutes : {A : Type 0} (level : A → ℕ) (list : List A) → Perm list (specs.l2 level list)
+unfolding specs.l2
+l2_permutes level list = by_low (specs.lowest_odd level list)
+  where
+    by_low : (low : Option ℕ)
+        → Perm list
+            (elim low [
+              none ↦ list
+            | some low ↦ specs.reverse_levels level (suc (specs.highest level list) - low) (specs.highest level list) list
+            ])
+    by_low none = Perm.refl list
+    by_low (some low) = passes_permute level (suc (specs.highest level list) - low) (specs.highest level list) list
+
+pub reordered_permutes : (text levels : List ℕ) → length levels ≡ length text → Perm text (specs.reordered (specs.paired text levels))
+unfolding specs.reordered
+reordered_permutes text levels same =
+    subst (λ it. Perm it (map (λ it. it.0) (specs.l2 (λ it. it.1) (specs.paired text levels)))) (paired_chars text levels same)
+      (Perm.map (λ it. it.0) (l2_permutes (λ it. it.1) (specs.paired text levels)))
+
+pub characters_length : {A : Type 0} (text : List ℕ) (values : List A) → length (encode_all text) ≤ length values
+    → length (specs.at_characters text values) ≡ length text
+characters_length [] _ _ = refl
+characters_length (c ∷ text) [] long =
+    absurd (omega only (long, length-encode_all (c ∷ text)))
+characters_length (c ∷ text) (a ∷ values) long =
+    omega only (
+      characters_length text (drop (length (encode c)) (a ∷ values))
+        (omega only (long, length-append (encode c) (encode_all text), length-drop (length (encode c)) (a ∷ values))))
+
+even_after : (n : ℕ) (levels : List ℕ) → specs.any_odd levels ≡ false → specs.any_odd (drop n levels) ≡ false
+even_after zero _ even = even
+even_after (suc _) [] _ = refl
+even_after (suc n) (level ∷ levels) even = even_after n levels (rest (specs.is_odd level) (specs.any_odd levels) even)
+  where
+    rest : (a b : Bool) → (a || b) ≡ false → b ≡ false
+    rest a b is = grind_qf only is
+
+pub characters_even : (text levels : List ℕ) → specs.any_odd levels ≡ false → specs.any_odd (specs.at_characters text levels) ≡ false
+characters_even [] _ _ = refl
+characters_even (_ ∷ _) [] _ = refl
+characters_even (c ∷ text) (level ∷ levels) even =
+    let here : specs.is_odd level ≡ false = first (specs.is_odd level) (specs.any_odd levels) even in
+    ap (λ it. it || specs.any_odd (specs.at_characters text (drop (length (encode c)) (level ∷ levels)))) here
+    ∙ characters_even text (drop (length (encode c)) (level ∷ levels)) (even_after (length (encode c)) (level ∷ levels) even)
+  where
+    first : (a b : Bool) → (a || b) ≡ false → a ≡ false
+    first a b is = grind_qf only is
+
+-- ---- A line in its text
+
+pub part_length : {A : Type 0} (list : List A) (start end : ℕ) → end ≤ length list → length (specs.part start end list) ≡ end - start
+part_length list start end fits = omega only (length-drop start (take end list), length-take_of_le end list fits)
+
+pub in_place : {A : Type 0} (start end : ℕ) (list new : List A) → start ≤ end → end ≤ length list → length new ≡ end - start
+    → specs.part start end (take start list ++ (new ++ drop end list)) ≡ new
+in_place start end list new order fits size =
+    let front = take start list in
+    let long : length front ≡ start = length-take_of_le start list (omega only (order, fits)) in
+    let whole : length (front ++ new) ≡ end = omega only (length-append front new, long, size, order) in
+    ap (λ it. drop start (take end it)) (sym (append_assoc front new (drop end list)))
+    ∙ ap (λ it. drop start (take it ((front ++ new) ++ drop end list))) (sym whole)
+    ∙ ap (drop start) (take_left (front ++ new) (drop end list)) ∙ ap (λ it. drop it (front ++ new)) (sym long) ∙ drop_left front new

@@ -1,0 +1,202 @@
+// Copyright 2026 The unicode-bidi-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The bidirectional types of characters, and the paired brackets.
+
+use crate::tables::{BRACKET_INDEX, BRACKET_ROWS, CLASS_INDEX, CLASS_ROWS, CLASSES};
+
+/// The values of the property `Bidi_Class`, by their short names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BidiClass {
+    AL,
+    AN,
+    B,
+    BN,
+    CS,
+    EN,
+    ES,
+    ET,
+    FSI,
+    L,
+    LRE,
+    LRI,
+    LRO,
+    NSM,
+    ON,
+    PDF,
+    PDI,
+    R,
+    RLE,
+    RLI,
+    RLO,
+    S,
+    WS,
+}
+
+use BidiClass::*;
+
+/// The direction of a text: from left to right, from right to left, or with parts of both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Direction {
+    Ltr,
+    Rtl,
+    Mixed,
+}
+
+/// The `Bidi_Class` of a character, also of one that isn't assigned.
+#[inline]
+pub fn bidi_class(c: char) -> BidiClass
+    ensures { result ≡ specs.class_of c }
+{
+    let code = c as usize;
+    let eight = CLASS_ROWS[CLASS_INDEX[code / 128] as usize][code % 128 / 8];
+    CLASSES[((eight >> (code % 8 * 8)) % 256) as usize]
+}
+
+/// What stands for the pair of a bracket, and whether the bracket opens. This is `None` for any other character.
+pub(crate) fn bracket(c: char) -> Option<(u32, bool)>
+    ensures { result ≡ specs.bracket_of c }
+{
+    let code = c as usize;
+    if code >= 0x10000 {
+        return None;
+    }
+    let mark = BRACKET_ROWS[BRACKET_INDEX[code / 128] as usize][code % 128];
+    if mark == 0 { None } else { Some((mark / 2, mark % 2 == 1)) }
+}
+
+/// BD8.
+#[inline(always)]
+pub(crate) fn is_initiator(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_initiator t }
+{
+    matches!(t, LRI | RLI | FSI)
+}
+
+#[inline(always)]
+pub(crate) fn is_pdi(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_pdi t }
+{
+    matches!(t, PDI)
+}
+
+#[inline(always)]
+pub(crate) fn is_fsi(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_fsi t }
+{
+    matches!(t, FSI)
+}
+
+#[inline(always)]
+pub(crate) fn is_strong(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_strong t }
+{
+    matches!(t, L | AL | R)
+}
+
+#[inline(always)]
+pub(crate) fn is_separator(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_separator t }
+{
+    matches!(t, B)
+}
+
+/// What X9 removes.
+#[inline(always)]
+pub(crate) fn is_removed(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_removed t }
+{
+    matches!(t, RLE | LRE | RLO | LRO | PDF | BN)
+}
+
+#[inline(always)]
+pub(crate) fn is_l(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_l t }
+{
+    matches!(t, L)
+}
+
+#[inline(always)]
+pub(crate) fn is_al(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_al t }
+{
+    matches!(t, AL)
+}
+
+#[inline(always)]
+pub(crate) fn is_en(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_en t }
+{
+    matches!(t, EN)
+}
+
+#[inline(always)]
+pub(crate) fn is_an(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_an t }
+{
+    matches!(t, AN)
+}
+
+#[inline(always)]
+pub(crate) fn is_es(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_es t }
+{
+    matches!(t, ES)
+}
+
+#[inline(always)]
+pub(crate) fn is_cs(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_cs t }
+{
+    matches!(t, CS)
+}
+
+#[inline(always)]
+pub(crate) fn is_et(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_et t }
+{
+    matches!(t, ET)
+}
+
+#[inline(always)]
+pub(crate) fn is_on(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_on t }
+{
+    matches!(t, ON)
+}
+
+/// NI: a neutral or isolate formatting character.
+#[inline(always)]
+pub(crate) fn is_neutral(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_neutral t }
+{
+    matches!(t, B | S | WS | ON | FSI | LRI | RLI | PDI)
+}
+
+#[inline(always)]
+pub(crate) fn is_nsm(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_nsm t }
+{
+    matches!(t, NSM)
+}
+
+#[inline(always)]
+pub(crate) fn is_rightward(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_rightward t }
+{
+    matches!(t, RLE | RLO | RLI)
+}
+
+#[inline(always)]
+pub(crate) fn is_break(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_break t }
+{
+    matches!(t, B | S)
+}
+
+#[inline(always)]
+pub(crate) fn is_blank(t: BidiClass) -> bool
+    ensures { result ≡ specs.is_blank t }
+{
+    matches!(t, WS | FSI | LRI | RLI | PDI | RLE | LRE | RLO | LRO | PDF | BN)
+}

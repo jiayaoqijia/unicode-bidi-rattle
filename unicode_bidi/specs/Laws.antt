@@ -1,0 +1,111 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts about the definition.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?
+from Rattle.core.specs.Text.Str use IsRange
+from Rattle.unicode_bidi.specs use
+    higher, is_an, is_blank, is_cs, is_en, is_es, is_initiator, is_nsm, is_odd, is_pdi, is_separator, is_strong, levels_of, paragraph_level,
+    resolve_isolates, runs_from, types_of
+from Rattle.unicode_bidi.types use AN, EN, ON, class-BidiClass as BidiClass, info-ParagraphInfo as ParagraphInfo
+from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Pairs in the order of their first parts.
+abbrev pub AllFrom : ℕ → List (ℕ × ℕ) → Type 0
+AllFrom _ [] = Unit {0}
+AllFrom least (pair ∷ rest) = (least ≤ pair.0) × AllFrom least rest
+
+abbrev pub Sorted : List (ℕ × ℕ) → Type 0
+Sorted [] = Unit {0}
+Sorted (pair ∷ rest) = AllFrom pair.0 rest × Sorted rest
+
+-- Pairs of places before `end`, each in order.
+abbrev pub PairsBelow : ℕ → List (ℕ × ℕ) → Type 0
+PairsBelow _ [] = Unit {0}
+PairsBelow end (pair ∷ rest) = (pair.0 < pair.1) × (pair.1 < end) × PairsBelow end rest
+
+-- Open brackets with their places, the last one first.
+abbrev pub StackBelow : ℕ → List (ℕ × ℕ) → Type 0
+StackBelow _ [] = Unit {0}
+StackBelow end (bracket ∷ rest) = (bracket.1 < end) × StackBelow end rest
+
+abbrev pub AllAre : (BidiClass → Bool) → List BidiClass → Type 0
+AllAre _ [] = Unit {0}
+AllAre is (t ∷ types) = (is t ≡ true) × AllAre is types
+
+-- What P2 finds after the first `depth` PDIs that match no isolate initiator of the list, and before the next such PDI.
+unfoldable pub seek : (depth : ℕ) → List BidiClass → Option BidiClass
+seek _ [] = none
+seek zero (t ∷ rest) = cond (is_initiator t) (seek 1 rest) (cond (is_pdi t) none (cond (is_strong t) (some t) (seek 0 rest)))
+seek (suc depth) (t ∷ rest) =
+    cond (is_initiator t) (seek (suc (suc depth)) rest) (cond (is_pdi t) (seek depth rest) (seek (suc depth) rest))
+
+-- The type that W1 gives, and the one that W4 gives, by whether a number of each kind comes next.
+abbrev pub w1_new : (previous t : BidiClass) → BidiClass
+w1_new previous t = cond (is_nsm t) (cond (is_initiator previous || is_pdi previous) ON previous) t
+
+abbrev pub w4_new : (previous t : BidiClass) → (en_next an_next : Bool) → BidiClass
+w4_new previous t en_next an_next =
+    cond ((is_es t || is_cs t) && is_en previous && en_next) EN (cond (is_cs t && is_an previous && an_next) AN t)
+
+-- How many characters the first paragraph has (P1).
+abbrev pub first_end : List BidiClass → ℕ
+first_end [] = 0
+first_end (t ∷ types) = cond (is_separator t) 1 (suc (first_end types))
+
+-- The types after X5c, and the levels, for each character.
+abbrev pub resolved : List (List ℕ) → List BidiClass
+resolved [] = []
+resolved (paragraph ∷ rest) = resolve_isolates (types_of paragraph) ++ resolved rest
+
+abbrev pub all_levels : (given : Option ℕ) → List (List ℕ) → List ℕ
+all_levels _ [] = []
+all_levels given (paragraph ∷ rest) =
+    levels_of (paragraph_level given (types_of paragraph)) paragraph ++ all_levels given rest
+
+-- What P2 finds in a text: in its first paragraph, or in the first one in which it finds something. `depth` counts the
+-- isolates around the place.
+unfoldable pub found_in : (full : Bool) (depth : ℕ) → List BidiClass → Option BidiClass
+found_in _ _ [] = none
+found_in full depth (t ∷ rest) =
+    cond (is_separator t) (cond full (found_in full 0 rest) none) (
+      cond (is_initiator t) (found_in full (suc depth) rest) (
+        cond (is_pdi t) (found_in full (depth - 1) rest) (
+          cond (is_strong t && eqb depth 0) (some t) (found_in full depth rest))))
+
+-- The first `count` types are blank in the sense of L1.
+abbrev pub Blank : (count : ℕ) → List BidiClass → Type 0
+Blank zero _ = Unit {0}
+Blank (suc _) [] = ⊥
+Blank (suc count) (t ∷ types) = (is_blank t ≡ true) × Blank count types
+
+-- The lowest odd level, or 255 if there is none.
+abbrev pub lowest : List ℕ → ℕ
+lowest [] = 255
+lowest (level ∷ levels) = cond (is_odd level) (cond (ltb level (lowest levels)) level (lowest levels)) (lowest levels)
+
+abbrev pub highest_of : List ℕ → ℕ
+highest_of [] = 0
+highest_of (level ∷ levels) = higher level (highest_of levels)
+
+-- All but the first of a list.
+abbrev pub later : {A : Type 0} → List A → List A
+later [] = []
+later (_ ∷ list) = list
+
+-- What is left of the level runs of a line at place `i`: all of them at the start, and after it those that come after
+-- the run of the place before.
+abbrev pub runs_left : (first i : ℕ) → (levels : List ℕ) → List (ℕ × ℕ × ℕ)
+runs_left first i levels =
+    cond (ltb first i) (later (runs_from (i - 1) (drop (i - 1) levels))) (runs_from i (drop i levels))
+
+-- Each paragraph is a range of the text, and starts and ends between two characters.
+abbrev pub RangesIn : (text : List ℕ) → List (ParagraphInfo ℕ) → Type 0
+RangesIn text paragraphs =
+    (i : ℕ) (para : ParagraphInfo ℕ) → get_elem? paragraphs i ≡ some para → IsRange text para.range.start para.range.end

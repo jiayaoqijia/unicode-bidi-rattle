@@ -1,0 +1,69 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How the code writes down level runs and what comes after each: with places instead of lists.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.unicode_bidi.specs use class_of, is_initiator, is_pdi, Kept, level_runs, next_run, places_of, sequence_from, units_of
+from Rattle.unicode_bidi.types use ON, class-BidiClass as BidiClass
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Where each run starts, and where the last one ends.
+abbrev pub starts_from : ℕ → List (List Kept) → List ℕ
+starts_from place [] = [ place ]
+starts_from place (run ∷ runs) = place ∷ starts_from (place + length run) runs
+
+-- For each unit of a run, its type (BD1) and what a PDI there leads to: the run that it starts, if it starts one.
+abbrev pub marked : ℕ → List Kept → List (BidiClass × ℕ)
+marked _ [] = []
+marked code (u ∷ units) = (class_of u.char, code) ∷ marked 0xFFFFFFFFFFFFFFFF units
+
+abbrev pub all_marked : (k : ℕ) → List (List Kept) → List (BidiClass × ℕ)
+all_marked _ [] = []
+all_marked k (run ∷ runs) = marked k run ++ all_marked (suc k) runs
+
+abbrev pub tail : List ℕ → List ℕ
+tail [] = []
+tail (_ ∷ rest) = rest
+
+-- What the PDIs lead to that match no isolate initiator from here on, in order.
+unfoldable pub pending : List (BidiClass × ℕ) → List ℕ
+pending [] = []
+pending (unit ∷ rest) =
+    cond (is_initiator unit.0) (tail (pending rest)) (cond (is_pdi unit.0) (unit.1 ∷ pending rest) (pending rest))
+
+-- A number that no run has stands for no run.
+abbrev pub coded : Option ℕ → ℕ
+coded none = 0xFFFFFFFFFFFFFFFF
+coded (some k) = k
+
+abbrev pub next_from : List (List Kept) → (k count : ℕ) → List ℕ
+next_from _ _ zero = []
+next_from runs k (suc count) = coded (next_run runs k) ∷ next_from runs (suc k) count
+
+-- The sequence that starts with run `first`.
+abbrev pub runs_in : List Kept → (first : ℕ) → List ℕ
+runs_in units first = sequence_from (length (level_runs units)) (level_runs units) first
+
+abbrev pub units_in : List Kept → (first : ℕ) → List Kept
+units_in units first = units_of (level_runs units) (runs_in units first)
+
+abbrev pub places_in : List Kept → (first : ℕ) → List ℕ
+places_in units first = places_of (level_runs units) (runs_in units first)
+
+-- What is left of a sequence from run `k` on.
+abbrev pub chain : List (List Kept) → (k : ℕ) → List ℕ
+chain runs k = sequence_from (length runs - k) runs k
+
+-- The level and the type (BD1) of a unit that may be missing.
+abbrev pub level_at : (otherwise : ℕ) → Option Kept → ℕ
+level_at otherwise none = otherwise
+level_at _ (some u) = u.level
+
+abbrev pub kind_at : Option Kept → BidiClass
+kind_at none = ON
+kind_at (some u) = class_of u.char

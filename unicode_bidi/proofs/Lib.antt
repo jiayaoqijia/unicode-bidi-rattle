@@ -1,0 +1,29 @@
+-- Copyright 2026 The unicode-bidi-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lists
+pub mod Tables
+pub mod Class
+pub mod Stretches
+pub mod Weak
+pub mod Brackets
+pub mod Neutral
+pub mod Texts
+pub mod Paragraph
+pub mod Explicit
+pub mod Sequences
+pub mod Runs
+pub mod Resolving
+pub mod Resolve
+pub mod Ordering
+pub mod Line
+pub mod Whole
+pub mod Info
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)

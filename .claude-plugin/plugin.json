@@ -1,0 +1,12 @@
+{
+  "name": "unicode-bidi-rattle",
+  "version": "0.1.0",
+  "description": "Use unicode-bidi-rattle to resolve paragraph levels and reorder mixed-direction UTF-8 lines in Rattle with contracts for Unicode 16.0.0.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/unicode-bidi-rattle",
+  "repository": "https://github.com/jiayaoqijia/unicode-bidi-rattle"
+}

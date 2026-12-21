@@ -1,0 +1,15 @@
+{
+  "name": "unicode-bidi-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use unicode-bidi-rattle to resolve paragraph levels and reorder mixed-direction UTF-8 lines in Rattle with contracts for Unicode 16.0.0.",
+  "plugins": [
+    {
+      "name": "unicode-bidi-rattle",
+      "source": "./",
+      "description": "Use unicode-bidi-rattle to resolve paragraph levels and reorder mixed-direction UTF-8 lines in Rattle with contracts for Unicode 16.0.0."
+    }
+  ]
+}

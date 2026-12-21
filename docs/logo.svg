@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img"
+     aria-label="Two lines reading in opposite directions between brackets, with a check mark">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#4f6fa8" stroke-width="5" d="M26 34H16V94H26 M102 34H112V94H102"/>
+    <path stroke="#7fa7ff" stroke-width="7" d="M36 42H91L79 30 M91 42L79 54 M91 70H36L48 58 M36 70L48 82"/>
+    <path stroke="#5fe3a1" stroke-width="7" d="M58 93L68 103L91 80"/>
+  </g>
+</svg>

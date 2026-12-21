@@ -25,7 +25,6 @@
 
 > [!WARNING]
 > This is unaudited research software. Keep it out of production. Rattle is a research preview.
-> The Linux verification and comparison runs for this revision are pending.
 
 A Hebrew word inside an English sentence reads from right to left. Reversing the whole line would also reverse the
 English words. The [Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/tr9-50.html) assigns a level
@@ -197,7 +196,8 @@ the caller. The port omits the crate’s UTF-16 module, custom data sources, Ser
 ### Differences from the Rust crate
 
 - [The oracle](tests/oracle/src/cases.rs) lists 3,970 scalar values excluded from the Rust class comparison.
-  The Unicode class test still includes them. The reference uses the database’s ordered default ranges.
+  A separate comparison of all 1,112,064 scalars against `DerivedBidiClass.txt` found exactly those differences
+  in version 0.3.18. The Unicode class test still includes them. It applies the file’s ordered defaults first.
 - At BD16 stack overflow the crate stops scanning and can keep earlier pairs. This port discards the pairs as
   revision 50 specifies. The comparison skips texts containing more than 63 sampled bracket characters.
 - Rust’s `visual_runs` can fail when all levels on the line are 126. The comparison then checks levels alone.
@@ -236,18 +236,93 @@ class sequences, randomized paragraphs, deep embeddings, bracket sequences, leve
 level limits. [answers.rs](tests/vector_test/src/answers.rs) defines the compared outputs for both programs.
 The [exceptions](#differences-from-the-rust-crate) are part of the comparison design.
 
+The Linux quickstart completed both programs with zero failures.
+
+| Input | Checks passed |
+|---|---:|
+| Scalar values in the class test | 1,112,064 |
+| `BidiTest.txt` | 770,241 |
+| `BidiCharacterTest.txt` | 91,707 |
+| **Conformance total** | **1,974,012** |
+| Separate Rust comparison | 165,850 |
+
 ### Planted bugs
 
-The earlier review changed a right-to-left override to force left-to-right. AnTT rejected the wrong value.
-A separate change to the depth limit broke a generated field name. That failure gives no evidence about the
-limit and is excluded. Further mutation checks are pending.
+The review ran 45 changes in separate builds of `//unicode_bidi`. A refusal counts only when a contract goal
+remains open or a proof fails on a value. A broken reference to a generated field alone says little about
+what a contract requires.
+
+| Outcome | Changes | Examples |
+|---|---:|---|
+| Counted refusals | 34 | RLO forces left-to-right, W2 picks European digits after Arabic, L2 stops a level early |
+| Excluded failures | 9 | Seven broke names, including changing the nesting limit to 124. Two left loop invariant goals without a return goal or a value mismatch. |
+| Successful builds | 2 | A wrong formatting constant and a matching change to W3 in the code, contract and definition |
+
+Eight additional builds checked individual conditions. All eight left an open return goal or failed on a value.
+
+- Reject explicit level 125 or reject lowering a level to zero.
+- Treat even levels as right-to-left or give them class R.
+- Send Arabic letters to L in W3 or force a left-to-right override to R.
+- Default the paragraph level to one or let the bracket stack exceed 63 openers.
+
+The last change also broke generated names, but left the return goal for `add_bracket` open. These checks overlap
+some of the earlier cases. The two sets are reported separately.
+
+The two successful builds illustrate why independent comparisons matter. Changing `LRM` from U+200E to U+200F
+does not violate a contract on the constant. Changing the W3 implementation and its definition together lets
+both agree on the wrong direction for Arabic letters. Running both test programs on these two builds gave the following results.
+
+| Change | Unicode failures | Rust comparison failures |
+|---|---:|---:|
+| Wrong `LRM` constant | 0 | 1 |
+| W3 sends AL to L throughout | 114,741 | 44,405 |
+
+The conformance runner constructs its own test strings. Only the Rust comparison reads the public `LRM`
+constant. These two changes were tested in separate copies. The unchanged sources rebuilt successfully.
 
 ## Benchmarks
 
 [The same source](bench/src/times.rs) times both constructors, `reorder_line` and `visual_runs`. It takes
 the fastest of nine runs on Latin, Hebrew and mixed text. The short case uses one paragraph. The long case repeats
 it to at least 64 KiB and calls the line methods for each paragraph. Times for line methods cover a whole pass.
-Measurements for this revision are pending.
+The measurements below come from an Intel Xeon at 2.20 GHz on x86-64 Linux with Rattle at `3237c1496` and
+Rust 1.97.1 in release mode. The constructors process the entire input. The single-paragraph constructor
+treats even the repeated text as one paragraph. The line methods reuse a previously constructed `BidiInfo`.
+Each short run averages 5,000 iterations and each long run averages eight.
+
+**One paragraph, ns per call**
+
+| Text | Method | Rattle | Rust | Rust with AVX2 |
+|---|---|---:|---:|---:|
+| Latin | `BidiInfo::new` | 3,957.6 | 3,512.6 | 3,622.5 |
+| Latin | `ParagraphBidiInfo::new` | 3,908.0 | 3,461.3 | 3,333.8 |
+| Latin | `reorder_line` | 43.3 | 61.3 | 61.0 |
+| Latin | `visual_runs` | 393.6 | 573.7 | 462.1 |
+| Hebrew | `BidiInfo::new` | 2,183.6 | 3,425.1 | 3,531.9 |
+| Hebrew | `ParagraphBidiInfo::new` | 2,113.8 | 3,356.9 | 3,383.7 |
+| Hebrew | `reorder_line` | 615.1 | 616.9 | 611.8 |
+| Hebrew | `visual_runs` | 307.9 | 404.7 | 394.5 |
+| Mixed | `BidiInfo::new` | 2,884.2 | 4,845.2 | 4,972.9 |
+| Mixed | `ParagraphBidiInfo::new` | 2,813.8 | 4,807.8 | 4,841.0 |
+| Mixed | `reorder_line` | 694.2 | 762.0 | 742.9 |
+| Mixed | `visual_runs` | 454.9 | 571.9 | 556.8 |
+
+**About 64 KiB, µs per pass**
+
+| Text | Method | Rattle | Rust | Rust with AVX2 |
+|---|---|---:|---:|---:|
+| Latin | `BidiInfo::new` | 3,041.9 | 2,814.8 | 2,901.8 |
+| Latin | `ParagraphBidiInfo::new` | 2,440.4 | 2,760.0 | 2,720.1 |
+| Latin | `reorder_line` | 35.0 | 49.4 | 49.7 |
+| Latin | `visual_runs` | 1,756.2 | 2,271.7 | 2,159.1 |
+| Hebrew | `BidiInfo::new` | 2,215.0 | 3,747.6 | 3,855.5 |
+| Hebrew | `ParagraphBidiInfo::new` | 1,540.5 | 3,651.9 | 3,589.3 |
+| Hebrew | `reorder_line` | 2,649.4 | 3,127.2 | 2,964.3 |
+| Hebrew | `visual_runs` | 2,325.7 | 2,807.0 | 2,728.6 |
+| Mixed | `BidiInfo::new` | 2,740.7 | 4,799.1 | 4,731.6 |
+| Mixed | `ParagraphBidiInfo::new` | 1,981.1 | 4,399.1 | 4,334.2 |
+| Mixed | `reorder_line` | 2,476.3 | 2,662.4 | 2,602.8 |
+| Mixed | `visual_runs` | 2,210.6 | 2,458.5 | 2,399.9 |
 
 ```bash
 bazel run //bench
